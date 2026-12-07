@@ -1,1 +1,181 @@
-# tack
+# Tack
+
+Plan a milestone, build it in small phases, and review each diff before it lands.
+
+Tack is a workflow plugin for [Claude Code](https://claude.com/claude-code). Claude plans each phase, builds it, runs your tests, and hunts for its own bugs. Then it stops and shows you the diff. You reply `approve`, and it commits.
+
+```bash
+claude plugin marketplace add nik27/tack
+```
+
+```bash
+claude plugin install tack@tack
+```
+
+## Why Tack
+
+Give Claude a big task and you get a big diff: two thousand lines, a refactor you didn't ask for, and a failing suite you discover at the end. Reviewing all of it takes longer than writing it did.
+
+Tack keeps each review small and each failure early:
+
+- **Short phases.** A phase is a ten-line plan with 3 to 5 acceptance criteria and an explicit "out of scope" list. Claude builds against it and keeps unrelated ideas out of the code.
+- **Checks during the build.** Your fast command (lint, types, unit tests) runs after every step. The full suite runs once, and it must pass before you see anything.
+- **A bug hunt before your review.** A reviewer agent reads the diff against the phase goal and reports bugs and stray changes. Claude fixes them first. Ideas outside the goal go on a list, and you pick which ones to keep.
+- **One stop per phase.** You review the diff and the test evidence, then approve. Phases that touch auth, payments, data migrations or an API other software depends on also stop for plan approval.
+- **One audit per milestone.** Before any code, an agent checks the milestone plan against your codebase and works backward from an imagined production failure.
+- **Releases through a PR.** `/tack:ship` bumps the version, opens the PR, watches CI, and merges when you say so.
+
+## How it works
+
+A milestone holds 2 to 5 phases. `/tack:milestone` plans and audits it. `/tack:go` runs one phase from plan to commit, and you run it again for the next phase. `/tack:ship` releases the finished milestone.
+
+```mermaid
+flowchart TD
+    accTitle: How Tack runs a milestone
+    accDescr: /tack:milestone plans and audits 2 to 5 phases. For each phase, /tack:go writes a plan, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Risky phases also wait for you to approve the plan. Approving commits the phase. After the last phase, /tack:ship releases the milestone.
+
+    M(["/tack:milestone<br/>plan 2–5 phases, audit once"])
+
+    subgraph GO ["/tack:go, once per phase"]
+        P("Write a 10-line plan")
+        G1{{"Gate 1: you approve the plan<br/>risky phases only"}}
+        B("Build in small steps<br/>fast checks after each")
+        V("Run the full suite")
+        R("Reviewer agent hunts bugs<br/>Claude fixes them")
+        G2{{"Gate 2: you review the diff"}}
+        C("Commit and push")
+    end
+
+    S(["/tack:ship<br/>PR · CI · merge · tag"])
+
+    M --> P
+    P -.-> G1 -.-> B
+    P --> B --> V --> R --> G2
+    G2 -- approve --> C
+    G2 -. changes .-> B
+    C -- next phase --> P
+    C -- last phase --> S
+
+    classDef cmd fill:#e0e7ff,stroke:#4338ca,color:#1e1b4b
+    classDef step fill:#f8fafc,stroke:#94a3b8,color:#0f172a
+    classDef you fill:#fef3c7,stroke:#b45309,color:#451a03,stroke-width:2px
+    class M,S cmd
+    class P,B,V,R,C step
+    class G1,G2 you
+    style GO fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
+```
+
+Tack waits for you at the amber hexagons, and Gate 1 only appears for risky phases.
+
+## What the review looks like
+
+An abridged Gate 2 from an example project:
+
+```text
+008-replay: ready for review
+
+ src/sync/replay.ts                | 84 ++++++++
+ src/sync/replay.test.ts           | 61 ++++++
+ .tack/ROADMAP.md                  |  2 +-
+ .tack/phases/008-replay/PLAN.md   | 18 +++
+Commit set: the 4 files above. Left out: notes.md (changed before the phase started).
+
+Full suite: pnpm check && pnpm test, passing
+AC-1 ✅ queued writes replay in order (replay.test.ts "replays FIFO")
+AC-2 ✅ the server wins a conflict (replay.test.ts "drops stale local write")
+AC-3 manual: go offline, edit a note, reconnect; the edit shows on a second device
+
+Review: fixed 1 bug (the retry loop never cleared its timer), refuted 1 finding
+Out of goal: O-1 batch replays over 100 writes · O-2 show replay progress
+
+Commit: feat(008): replay queued writes on reconnect
+
+Reply approve to commit, or list issues to fix.
+```
+
+You might answer `approve, manual check passes, backlog O-2`. Tack ticks the manual check, adds O-2 to the backlog, commits, and pushes.
+
+## Quickstart
+
+1. **Install** the plugin with the two commands at the top. It brings the skills, both agents and the guard hook.
+2. **Plan a milestone.** Run `/tack:milestone`. The first run creates `.tack/` and confirms your test commands. Agree the scope, read the audit, approve, and Tack creates the `milestone/X.Y` branch.
+3. **Build a phase.** Run `/tack:go`. Claude writes the plan and builds until Gate 2. Review the diff and reply `approve`.
+4. **Repeat** `/tack:go` for each phase, then run `/tack:ship`.
+
+Lost your place after `/clear` or a new session? `/tack:status` prints the position and the next command.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/tack:milestone` | Plan the next release as 2 to 5 phases and audit the plan. Sets up `.tack/` on first use. |
+| `/tack:go` | Plan, build and review the next phase, stop at Gate 2, commit on approval. |
+| `/tack:quick` | The same loop for a small fix or chore, without a plan file. |
+| `/tack:ship` | Bump the version, open the release PR, watch CI, merge on approval, tag and publish. `/tack:ship patch` releases what landed on `main` since the last tag. |
+| `/tack:status` | Show where you are and the one command to run next. |
+| `/tack:grill` | Interview you about a plan or design, one decision at a time. Say "grill me" at any gate. |
+
+## What Tack keeps in your repo
+
+```
+.tack/
+├── ROADMAP.md       # your test commands + the current milestone as a checklist
+├── phases/NNN-slug/ # PLAN.md for each phase, removed when the milestone ships
+├── BACKLOG.md       # ideas you kept, manual checks you still owe, blockers
+└── research/*.md    # your notes for the next milestone
+```
+
+`.tack/` holds the current milestone and nothing older. Git keeps the rest: the version lives in the branch name, each phase is one commit, and the commit bodies become the release notes.
+
+```markdown
+# Roadmap — app
+Verify: `pnpm check && pnpm test`
+Fast: `pnpm lint && pnpm test:unit`
+Version: package.json version
+
+## Offline sync
+Queue writes locally and replay them on reconnect.
+
+- [x] 007-queue — local write queue in IndexedDB
+- [ ] 008-replay [risky] — replay on reconnect; conflict rule: server wins
+- [ ] 009-ui — pending badge, retry button
+
+Accepted: clock skew between devices (audit F-3)
+```
+
+`Verify:` is the only required line. Tack asks for any other line the first time it needs it. Add `Release: none` if you don't want tags and GitHub releases.
+
+## Guardrails
+
+The plugin installs a `PreToolUse` hook that blocks the git commands Tack never runs: `git add -A`, `-u` or `.`, `git commit --amend`, force pushes, pushes to `main` or `master`, `git reset --hard`, `git clean -f`, and discarding all changes. It acts only in repos that have `.tack/ROADMAP.md`.
+
+The hook reads chained commands, `sh -c` and `eval`. A script file or a shell alias gets past it, so treat it as a seatbelt, and keep your own review.
+
+## Requirements
+
+- Claude Code, git, and the [GitHub CLI](https://cli.github.com) (`gh`), signed in. Your project lives on GitHub.
+- A `main` branch. Each milestone branches off it as `milestone/X.Y` and returns by PR with a merge commit. Quick fixes on `main` get a `quick/<slug>` branch.
+- A command that runs your full test suite. A fast command (under a minute) is optional and runs after each step.
+- Node 18 or later, for the guard hook.
+
+## Customizing
+
+The agents and the plan template are Markdown files you can edit:
+
+- `agents/auditor.md`: what the milestone audit looks for. Runs on `opus`, once per milestone.
+- `agents/reviewer.md`: the bug hunt. Runs on `sonnet` every phase and switches to `opus` for large or risky diffs.
+- `skills/go/references/plan-template.md`: the shape of a phase plan.
+
+## Contributing
+
+Issues and pull requests are welcome. Before you open a PR, run:
+
+```bash
+scripts/check.sh
+```
+
+It validates the plugin with `claude plugin validate --strict`, runs the guard hook tests, and checks that every skill and agent the docs mention exists and every relative link resolves. See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+## License
+
+[MIT](LICENSE)
