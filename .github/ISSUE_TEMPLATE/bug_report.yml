@@ -1,0 +1,54 @@
+name: Bug report
+description: A Tack command or the guard hook did something it shouldn't.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you ran, what Tack did, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The Tack command involved, if any.
+      placeholder: /tack:go
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest setup that shows the problem. Leave out private code and secrets.
+      placeholder: |
+        1. In an empty repo, run /tack:milestone
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: tack-version
+    attributes:
+      label: Tack version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: claude-version
+    attributes:
+      label: Claude Code version
+      description: Output of `claude --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: The message Tack or the guard hook printed, if any.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the existing issues for this bug.
+          required: true
