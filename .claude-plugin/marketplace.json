@@ -1,0 +1,17 @@
+{
+  "name": "tack",
+  "owner": {
+    "name": "nik27"
+  },
+  "metadata": {
+    "description": "Tack — a framework-free development workflow for Claude Code.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "tack",
+      "source": ".",
+      "description": "Lean milestone → phase workflow: short plans, one diff review per phase, one milestone audit, trunk-based releases."
+    }
+  ]
+}
