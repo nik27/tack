@@ -192,6 +192,8 @@ scripts/check.sh
 
 It validates the plugin with `claude plugin validate --strict`, runs the guard hook tests, and checks that every skill and agent the docs mention exists and every relative link resolves. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) covers branches, testing and commit messages. By taking part in this project you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## License
 
 [MIT](LICENSE)

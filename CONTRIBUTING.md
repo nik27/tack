@@ -2,6 +2,8 @@
 
 Thanks for helping. Bug reports, fixes and documentation changes are all welcome. For a larger change, open an issue first so we can agree on the approach before you write it.
 
+Everyone in issues, pull requests and discussions follows the [Code of Conduct](CODE_OF_CONDUCT.md). Report problems to contact@nik27.io.
+
 ## Branches
 
 - `develop` is where work lands. Open your pull request against `develop`.
