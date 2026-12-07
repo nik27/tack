@@ -1,5 +1,5 @@
 {
-  "description": "Tack guardrails: deny git commands Tack never runs (broad staging, amend, force-push, pushes to main/master, hard reset, destructive clean).",
+  "description": "Tack guardrails: deny git commands Tack never runs (broad staging, amend, force-push, pushes to main, master or the trunk, hard reset, destructive clean).",
   "hooks": {
     "PreToolUse": [
       {

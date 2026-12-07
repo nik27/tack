@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // tack-guard — PreToolUse hook that turns Tack's "never" rules into denials.
 // Active only inside a Tack project (.tack/ROADMAP.md): no broad `git add`,
-// no amend, no force-push, no pushes to main/master, no hard reset / clean /
+// no amend, no force-push, no pushes to main/master or the ROADMAP's
+// `Trunk:` branch, no hard reset / clean /
 // restore-all. A guardrail, not a sandbox.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -80,9 +81,11 @@ function gitParts(argv) {
   return { sub: argv[i], args: argv.slice(i + 1) };
 }
 
-const PROTECTED_BRANCHES = /^(?:refs\/heads\/)?(main|master)$/;
+const ALWAYS_PROTECTED = ['main', 'master'];
 
-function checkGit(argv) {
+function checkGit(argv, trunk) {
+  const protectedBranches = trunk ? [...ALWAYS_PROTECTED, trunk] : ALWAYS_PROTECTED;
+  const isProtected = (ref) => protectedBranches.includes(ref.replace(/^refs\/heads\//, ''));
   const { sub, args } = gitParts(argv);
   const flags = args.filter((a) => a.startsWith('-'));
   const has = (...names) => flags.some((f) => names.includes(f) || names.some((n) => n.startsWith('--') && f.startsWith(n + '=')));
@@ -96,7 +99,8 @@ function checkGit(argv) {
   if (sub === 'commit' && has('--amend')) return 'Tack never amends commits — make a new commit.';
   if (sub === 'push') {
     if (has('-f', '--force', '--force-with-lease', '--force-if-includes') || shortHas('f') || operands.some((r) => r.startsWith('+'))) return 'Tack never force-pushes.';
-    if (operands.slice(1).some((r) => PROTECTED_BRANCHES.test(r.split(':').pop()))) return 'Tack never pushes to main/master directly — releases go through PRs (/tack:ship).';
+    const target = operands.slice(1).map((r) => r.split(':').pop()).find(isProtected);
+    if (target) return `Tack never pushes to ${target.replace(/^refs\/heads\//, '')} directly — changes reach it through PRs (/tack:ship).`;
   }
   if (sub === 'reset' && has('--hard')) return 'Tack never hard-resets — revert, or ask the user.';
   if (sub === 'clean' && (has('--force') || shortHas('f'))) return '`git clean -f` deletes untracked work — ask the user.';
@@ -104,12 +108,18 @@ function checkGit(argv) {
   return null;
 }
 
-export function checkBash(command) {
+export function checkBash(command, trunk = null) {
   for (const argv of commands(command)) {
-    const reason = path.basename(argv[0] || '') === 'git' ? checkGit(argv) : null;
+    const reason = path.basename(argv[0] || '') === 'git' ? checkGit(argv, trunk) : null;
     if (reason) return reason;
   }
   return null;
+}
+
+// The ROADMAP header's `Trunk: <branch>` line, or null (the trunk is main).
+export function readTrunk(roadmap) {
+  const m = /^Trunk:\s*`?([^\s`]+)`?\s*$/m.exec(roadmap);
+  return m ? m[1] : null;
 }
 
 function tackRoot(start) {
@@ -121,9 +131,11 @@ function tackRoot(start) {
 
 // The whole decision for one PreToolUse event → a denial reason or null.
 export function check(input) {
-  if (!tackRoot(input.cwd || process.cwd())) return null;
+  const root = tackRoot(input.cwd || process.cwd());
+  if (!root) return null;
   if (input.tool_name !== 'Bash') return null;
-  return checkBash(String(input.tool_input?.command || ''));
+  const trunk = readTrunk(fs.readFileSync(path.join(root, '.tack', 'ROADMAP.md'), 'utf8'));
+  return checkBash(String(input.tool_input?.command || ''), trunk);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

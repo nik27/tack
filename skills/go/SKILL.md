@@ -29,7 +29,7 @@ Stops: **Gate 2** (the diff review); **Gate 1** (plan approval) only for risky p
 1. PLAN `status: build`. Under `## Notes`: `baseline: clean` or `baseline dirty: <paths>`. Those paths are never staged by this phase.
 2. Work toward the ACs in small steps. After each, run the **fast verify**: ROADMAP's `Fast:`, or lint, types and the touched unit tests. Fail → fix, max 3 attempts; still failing → Notes `blocked: <one line>`, present the failure, what you tried, and options. Stop.
 3. Stay inside the goal. Anything else worth doing → a Notes line `out: <item>`, raised at Gate 2. Not code.
-4. Then the **full verify** once: ROADMAP's `Verify:`. Same 3-attempt rule; never call a failure pre-existing without checking it on `main`. Green before Gate 2, always.
+4. Then the **full verify** once: ROADMAP's `Verify:`. Same 3-attempt rule; never call a failure pre-existing without checking it on the trunk. Green before Gate 2, always.
 5. Tick each proven AC; `[manual]` ACs stay unticked. PLAN `status: review`.
 
 **Context safety:** if context gets heavy, finish the step, add two Notes lines (done so far, next step), and say: run `/clear`, then `/tack:go`.

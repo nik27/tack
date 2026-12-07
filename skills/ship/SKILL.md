@@ -1,6 +1,6 @@
 ---
 name: ship
-description: "Tack: release a completed milestone in one run — bump version, PR milestone/X.Y → main, watch CI, merge on in-chat approval, then an optional tag and GitHub release. `/tack:ship patch` releases what is on main since the last tag."
+description: "Tack: release a completed milestone in one run — bump version, PR milestone/X.Y → trunk, watch CI, merge on in-chat approval, then an optional tag and GitHub release. `/tack:ship patch` releases what is on the trunk since the last tag."
 user-invocable: true
 disable-model-invocation: true
 argument-hint: "[patch [X.Y.Z]]"
@@ -8,7 +8,7 @@ argument-hint: "[patch [X.Y.Z]]"
 
 # Tack Ship
 
-Bump and close out on the branch → PR to `main` → watch CI → **merge** (the one stop) → tag and release if the project tags. Re-running `/tack:ship` resumes: the stage comes from GitHub, and every step skips what already exists.
+Bump and close out on the branch → PR to the trunk (ROADMAP `Trunk:`, default `main`) → watch CI → **merge** (the one stop) → tag and release if the project tags. Re-running `/tack:ship` resumes: the stage comes from GitHub, and every step skips what already exists.
 
 ## Where am I
 
@@ -16,15 +16,15 @@ Bump and close out on the branch → PR to `main` → watch CI → **merge** (th
 
 - no PR → Stage 1
 - `OPEN` → Stage 2
-- `MERGED` → Stage 3 (also on `main` after a merge: the latest merged `Release v…` PR whose tag is missing, unless `Release: none`)
+- `MERGED` → Stage 3 (also on the trunk after a merge: the latest merged `Release v…` PR whose tag is missing, unless `Release: none`)
 
 ## Stage 1 — Bump, notes, close-out, PR
 
 1. **Preconditions:** every phase item is checked (else ask whether to ship without the rest); on the branch, tree clean, not behind upstream; unless ROADMAP says `Release: none`, tag `vX.Y.Z` doesn't exist locally or on origin.
 2. **Version:** bump what ROADMAP's `Version:` line names. No line → find the version file(s), confirm once, write the line. No version anywhere → skip.
-3. **Notes:** the milestone Goal paragraph, then the phase commits (`git log main..HEAD --no-merges --format='%s%n%b'`, `chore(tack)` and `chore(release)` dropped) grouped under `## Added`, `## Changed`, `## Fixed`; omit empty groups.
+3. **Notes:** the milestone Goal paragraph, then the phase commits (`git log <trunk>..HEAD --no-merges --format='%s%n%b'`, `chore(tack)` and `chore(release)` dropped) grouped under `## Added`, `## Changed`, `## Fixed`; omit empty groups.
 4. **Close-out:** ROADMAP drops the milestone section; `git rm -r` the milestone's `.tack/phases/NNN-slug/` directories (git history keeps them).
-5. Commit the bump and close-out by path as `chore(release): vX.Y.Z`; push. `gh pr create --base main --head <branch> --title "Release vX.Y.Z: <name>" --body-file -` with the notes on stdin.
+5. Commit the bump and close-out by path as `chore(release): vX.Y.Z`; push. `gh pr create --base <trunk> --head <branch> --title "Release vX.Y.Z: <name>" --body-file -` with the notes on stdin.
 
 ## Stage 2 — Watch and merge
 
@@ -34,7 +34,7 @@ Bump and close out on the branch → PR to `main` → watch CI → **merge** (th
    > Reply **merge** to merge vX.Y.Z (edit the PR body first if the notes need changing).
 
    With owed checks, say that merging ships over them.
-3. `gh pr merge <n> --merge` (merge commit, never squash). Blocked by protection → the user merges on GitHub; continue on their word. `git checkout main && git pull --ff-only`.
+3. `gh pr merge <n> --merge` (merge commit, never squash). Blocked by protection → the user merges on GitHub; continue on their word. `git checkout <trunk> && git pull --ff-only`. Promoting the trunk to another branch (e.g. `develop` → `main`) is the user's step, not Tack's.
 
 ## Stage 3 — Tag and finish
 
@@ -44,9 +44,9 @@ Bump and close out on the branch → PR to `main` → watch CI → **merge** (th
 
 ## Patch mode — `/tack:ship patch [X.Y.Z]`
 
-Releases what landed on `main` since the last tag. Preconditions: on `main`, clean, `git log <last tag>..HEAD` non-empty. Version: the argument, or a patch bump. Create `release/vX.Y.Z` from `main`, bump, notes from `git log <last tag>..HEAD` as in Stage 1, then commit, PR and Stages 2–3 as above.
+Releases what landed on the trunk since the last tag. Preconditions: on the trunk, clean, `git log <last tag>..HEAD` non-empty. Version: the argument, or a patch bump. Create `release/vX.Y.Z` from the trunk, bump, notes from `git log <last tag>..HEAD` as in Stage 1, then commit, PR and Stages 2–3 as above.
 
 ## Rules
 
-- Never amend, force-push, or push to `main`. Undo with `git revert` and by closing the PR.
+- Never amend, force-push, or push to `main` or the trunk. Undo with `git revert` and by closing the PR.
 - Merges are merge commits, always approved in chat.
