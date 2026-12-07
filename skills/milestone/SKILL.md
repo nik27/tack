@@ -12,7 +12,7 @@ Plan the next release as 2–5 small phases, audited once. The first run in a pr
 ## 0. Bootstrap (only if `.tack/` is missing)
 
 1. **Verify commands**, from the project CLAUDE.md, confirmed with the user once: `Verify:` is the full suite (integration included), run once per phase; `Fast:` (optional) is lint, types and unit tests, under a minute, run after each step.
-2. **Trunk:** `git ls-remote --heads origin main`. Missing → propose creating `main` from the default branch tip; ask once.
+2. **Trunk:** the branch milestones start from and return to: `main`, or `develop` if the team integrates there. Not `main` → write `Trunk: <branch>` in the header. `git ls-remote --heads origin <trunk>`; missing → propose creating it from the default branch tip; ask once.
 3. Write the ROADMAP header below and an empty `.tack/BACKLOG.md` (`# Backlog`).
 
 ## 1. Gather
@@ -45,7 +45,7 @@ Agree the theme, what is explicitly out, which research docs are authoritative, 
    Accepted: <one risk per line, or omit>
    ```
 
-2. **Create the branch** (approving the milestone approves it). Uncommitted changes outside `.tack/` → stop and ask. Otherwise: `git stash push -u -- <changed Tack paths>`, `git checkout main && git pull --ff-only && git checkout -b milestone/X.Y`, `git stash pop`. Branch exists → check it out.
+2. **Create the branch** (approving the milestone approves it). Uncommitted changes outside `.tack/` → stop and ask. Otherwise: `git stash push -u -- <changed Tack paths>`, `git checkout <trunk> && git pull --ff-only && git checkout -b milestone/X.Y`, `git stash pop`. Branch exists → check it out.
 3. Commit by explicit path as `chore(tack): plan milestone vX.Y` (`chore(tack): bootstrap Tack, plan milestone vX.Y` on first use). `git push -u origin milestone/X.Y`.
 4. Next: `/tack:go`.
 
@@ -58,9 +58,10 @@ The first lines of ROADMAP.md are the project's Tack configuration, the only pla
 Verify: `<full suite>`
 Fast: `<lint, types, unit tests>`
 Version: <file> <field>[ + <file> <field>…]
+Trunk: <branch, when it is not main>
 ```
 
-Only `Verify:` is required. A skill that needs a missing line confirms it once and writes it in. `Release: none` opts out of tags and GitHub releases. Unknown lines are kept.
+Only `Verify:` is required. A skill that needs a missing line confirms it once and writes it in. `Trunk:` defaults to `main`; `Release: none` opts out of tags and GitHub releases. Unknown lines are kept.
 
 ## BACKLOG.md
 

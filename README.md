@@ -32,40 +32,33 @@ A milestone holds 2 to 5 phases. `/tack:milestone` plans and audits it. `/tack:g
 ```mermaid
 flowchart TD
     accTitle: How Tack runs a milestone
-    accDescr: /tack:milestone plans and audits 2 to 5 phases. For each phase, /tack:go writes a plan, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Risky phases also wait for you to approve the plan. Approving commits the phase. After the last phase, /tack:ship releases the milestone.
+    accDescr: /tack:milestone plans and audits the milestone. You then run /tack:go once per phase. It writes a short plan, waits for your approval only if the phase is risky, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Approving commits and pushes the phase; asking for changes sends it back to the build. You run /tack:go again for the next phase, and after the last one /tack:ship releases the milestone.
 
-    M(["/tack:milestone<br/>plan 2–5 phases, audit once"])
+    M(["/tack:milestone<br/>plan and audit"])
+    G(["/tack:go<br/>once per phase"])
+    P("Write the plan")
+    G1[["Gate 1 (risky)<br/>you approve<br/>the plan"]]
+    B("Build in steps<br/>fast checks<br/>after each")
+    V("Full suite")
+    R("Reviewer agent<br/>finds bugs,<br/>Claude fixes")
+    G2[["Gate 2<br/>you review<br/>the diff"]]
+    C("Commit, push")
+    S(["/tack:ship<br/>PR, merge, tag"])
 
-    subgraph GO ["/tack:go, once per phase"]
-        P("Write a 10-line plan")
-        G1{{"Gate 1: you approve the plan<br/>risky phases only"}}
-        B("Build in small steps<br/>fast checks after each")
-        V("Run the full suite")
-        R("Reviewer agent hunts bugs<br/>Claude fixes them")
-        G2{{"Gate 2: you review the diff"}}
-        C("Commit and push")
-    end
-
-    S(["/tack:ship<br/>PR · CI · merge · tag"])
-
-    M --> P
-    P -.-> G1 -.-> B
-    P --> B --> V --> R --> G2
+    M --> G --> P --> G1 --> B --> V --> R --> G2
     G2 -- approve --> C
     G2 -. changes .-> B
-    C -- next phase --> P
     C -- last phase --> S
 
     classDef cmd fill:#e0e7ff,stroke:#4338ca,color:#1e1b4b
     classDef step fill:#f8fafc,stroke:#94a3b8,color:#0f172a
     classDef you fill:#fef3c7,stroke:#b45309,color:#451a03,stroke-width:2px
-    class M,S cmd
+    class M,G,S cmd
     class P,B,V,R,C step
     class G1,G2 you
-    style GO fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
 ```
 
-Tack waits for you at the amber hexagons, and Gate 1 only appears for risky phases.
+Tack waits for you at the two amber gates. Gate 1 only appears for risky phases.
 
 ## What the review looks like
 
@@ -111,7 +104,7 @@ Lost your place after `/clear` or a new session? `/tack:status` prints the posit
 | `/tack:milestone` | Plan the next release as 2 to 5 phases and audit the plan. Sets up `.tack/` on first use. |
 | `/tack:go` | Plan, build and review the next phase, stop at Gate 2, commit on approval. |
 | `/tack:quick` | The same loop for a small fix or chore, without a plan file. |
-| `/tack:ship` | Bump the version, open the release PR, watch CI, merge on approval, tag and publish. `/tack:ship patch` releases what landed on `main` since the last tag. |
+| `/tack:ship` | Bump the version, open the release PR, watch CI, merge on approval, tag and publish. `/tack:ship patch` releases what landed on your trunk since the last tag. |
 | `/tack:status` | Show where you are and the one command to run next. |
 | `/tack:grill` | Interview you about a plan or design, one decision at a time. Say "grill me" at any gate. |
 
@@ -143,18 +136,41 @@ Queue writes locally and replay them on reconnect.
 Accepted: clock skew between devices (audit F-3)
 ```
 
-`Verify:` is the only required line. Tack asks for any other line the first time it needs it. Add `Release: none` if you don't want tags and GitHub releases.
+`Verify:` is the only required line. Tack asks for any other line the first time it needs it. Add `Release: none` if you don't want tags and GitHub releases, and `Trunk: develop` if you integrate on a `develop` branch.
+
+## Using a develop branch
+
+Tack works off one trunk branch, `main` by default. If your team merges into `develop` and promotes to `main` for production, add this line to the ROADMAP header:
+
+```markdown
+Trunk: develop
+```
+
+Milestones then branch off `develop`, `/tack:ship` opens its release PR into `develop`, and the tag and GitHub release point at the merge on `develop`. Tack stops there. Moving `main` forward is your step, and you have four ways to take it:
+
+- **Fast-forward `main` to the tag.** `main` then equals the latest release, commit for commit:
+
+  ```bash
+  git fetch origin --tags && git push origin vX.Y.Z^{commit}:refs/heads/main
+  ```
+
+  This needs `main` to hold nothing that `develop` lacks, so hotfixes go through `develop` and `/tack:ship patch`. On a protected `main`, a person or bot with bypass rights runs the push. GitHub's merge buttons can't do it: merge and squash add a commit, and rebase rewrites them.
+- **Open a promotion PR from `develop` to `main`** and merge it with a merge commit. Use this when `main` requires reviews. `main` gets one extra merge commit on top of the tagged one, with identical contents. If you ever commit a fix to `main` itself, merge `main` back into `develop` before the next milestone.
+- **Let CI promote.** A GitHub Actions workflow on the `release: published` event runs either of the above, so nobody has to remember the step. For the fast-forward, its token needs push rights on `main`.
+- **Deploy from tags.** If your deploys trigger on `v*` tags or GitHub releases, the tag is the promotion, and `main` can follow along through CI or retire in favor of `develop` as the default branch.
+
+For most projects, deploying from tags and letting CI fast-forward `main` keeps the release to the one merge you approve in `/tack:ship`.
 
 ## Guardrails
 
-The plugin installs a `PreToolUse` hook that blocks the git commands Tack never runs: `git add -A`, `-u` or `.`, `git commit --amend`, force pushes, pushes to `main` or `master`, `git reset --hard`, `git clean -f`, and discarding all changes. It acts only in repos that have `.tack/ROADMAP.md`.
+The plugin installs a `PreToolUse` hook that blocks the git commands Tack never runs: `git add -A`, `-u` or `.`, `git commit --amend`, force pushes, pushes to `main`, `master` or your trunk, `git reset --hard`, `git clean -f`, and discarding all changes. It acts only in repos that have `.tack/ROADMAP.md`. Promoting `develop` to `main` stays a human or CI step for the same reason.
 
 The hook reads chained commands, `sh -c` and `eval`. A script file or a shell alias gets past it, so treat it as a seatbelt, and keep your own review.
 
 ## Requirements
 
 - Claude Code, git, and the [GitHub CLI](https://cli.github.com) (`gh`), signed in. Your project lives on GitHub.
-- A `main` branch. Each milestone branches off it as `milestone/X.Y` and returns by PR with a merge commit. Quick fixes on `main` get a `quick/<slug>` branch.
+- A trunk branch, `main` unless you set `Trunk:`. Each milestone branches off it as `milestone/X.Y` and returns by PR with a merge commit. Quick fixes on the trunk get a `quick/<slug>` branch.
 - A command that runs your full test suite. A fast command (under a minute) is optional and runs after each step.
 - Node 18 or later, for the guard hook.
 

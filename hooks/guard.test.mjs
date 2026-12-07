@@ -4,12 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { commands, checkBash, check } from './guard.mjs';
+import { commands, checkBash, check, readTrunk } from './guard.mjs';
 
-function tackProject() {
+function tackProject(header = '') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tack-guard-'));
   fs.mkdirSync(path.join(dir, '.tack'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.tack', 'ROADMAP.md'), '# Roadmap — test\nx | Verify: `true`\n');
+  fs.writeFileSync(path.join(dir, '.tack', 'ROADMAP.md'), `# Roadmap — test\nVerify: \`true\`\n${header}`);
   return dir;
 }
 
@@ -63,4 +63,23 @@ test('the hook process exits 2 with the reason on stderr, 0 otherwise', () => {
   r = run(JSON.stringify({ tool_name: 'Bash', cwd: dir, tool_input: { command: 'git status' } }));
   assert.equal(r.status, 0);
   assert.equal(run('not json').status, 0);
+});
+
+test('readTrunk reads the ROADMAP Trunk: line, with or without backticks', () => {
+  assert.equal(readTrunk('# Roadmap\nVerify: `x`\nTrunk: develop\n'), 'develop');
+  assert.equal(readTrunk('Trunk: `develop`\n'), 'develop');
+  assert.equal(readTrunk('# Roadmap\nVerify: `x`\n'), null);
+});
+
+test('pushes to the Trunk: branch are denied; without the line they are allowed', () => {
+  assert.ok(checkBash('git push origin develop', 'develop'));
+  assert.ok(checkBash('git push origin HEAD:refs/heads/develop', 'develop'));
+  assert.ok(checkBash('git push origin main', 'develop'), 'main stays protected');
+  assert.equal(checkBash('git push -u origin milestone/1.2', 'develop'), null);
+  assert.equal(checkBash('git push origin develop'), null);
+
+  const withTrunk = tackProject('Trunk: develop\n');
+  assert.match(check({ tool_name: 'Bash', cwd: withTrunk, tool_input: { command: 'git push origin develop' } }), /develop/);
+  const plain = tackProject();
+  assert.equal(check({ tool_name: 'Bash', cwd: plain, tool_input: { command: 'git push origin develop' } }), null);
 });
