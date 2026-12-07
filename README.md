@@ -32,23 +32,22 @@ A milestone holds 2 to 5 phases. `/tack:milestone` plans and audits it. `/tack:g
 ```mermaid
 flowchart TD
     accTitle: How Tack runs a milestone
-    accDescr: /tack:milestone plans and audits the milestone. You then run /tack:go once per phase. It writes a short plan, waits for your approval only if the phase is risky, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Approving commits and pushes the phase; asking for changes sends it back to the build. After the last phase, /tack:ship releases the milestone.
+    accDescr: /tack:milestone plans and audits the milestone. You then run /tack:go once per phase. It writes a short plan, waits for your approval only if the phase is risky, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Approving commits and pushes the phase; asking for changes sends it back to the build. You run /tack:go again for the next phase, and after the last one /tack:ship releases the milestone.
 
     M(["/tack:milestone<br/>plan and audit"])
     G(["/tack:go<br/>once per phase"])
-    P("Write a 10-line plan")
-    G1[["Gate 1 (risky only)<br/>you approve the plan"]]
-    B("Build in small steps<br/>fast checks after each")
-    V("Run the full suite")
-    R("Reviewer agent finds bugs<br/>Claude fixes them")
-    G2[["Gate 2<br/>you review the diff"]]
-    C("Commit and push")
-    S(["/tack:ship<br/>PR · CI · merge · tag"])
+    P("Write the plan")
+    G1[["Gate 1 (risky)<br/>you approve<br/>the plan"]]
+    B("Build in steps<br/>fast checks<br/>after each")
+    V("Full suite")
+    R("Reviewer agent<br/>finds bugs,<br/>Claude fixes")
+    G2[["Gate 2<br/>you review<br/>the diff"]]
+    C("Commit, push")
+    S(["/tack:ship<br/>PR, merge, tag"])
 
     M --> G --> P --> G1 --> B --> V --> R --> G2
     G2 -- approve --> C
     G2 -. changes .-> B
-    C -. next phase .-> G
     C -- last phase --> S
 
     classDef cmd fill:#e0e7ff,stroke:#4338ca,color:#1e1b4b
