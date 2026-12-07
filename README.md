@@ -32,40 +32,34 @@ A milestone holds 2 to 5 phases. `/tack:milestone` plans and audits it. `/tack:g
 ```mermaid
 flowchart TD
     accTitle: How Tack runs a milestone
-    accDescr: /tack:milestone plans and audits 2 to 5 phases. For each phase, /tack:go writes a plan, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Risky phases also wait for you to approve the plan. Approving commits the phase. After the last phase, /tack:ship releases the milestone.
+    accDescr: /tack:milestone plans and audits the milestone. You then run /tack:go once per phase. It writes a short plan, waits for your approval only if the phase is risky, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Approving commits and pushes the phase; asking for changes sends it back to the build. After the last phase, /tack:ship releases the milestone.
 
-    M(["/tack:milestone<br/>plan 2–5 phases, audit once"])
-
-    subgraph GO ["/tack:go, once per phase"]
-        P("Write a 10-line plan")
-        G1{{"Gate 1: you approve the plan<br/>risky phases only"}}
-        B("Build in small steps<br/>fast checks after each")
-        V("Run the full suite")
-        R("Reviewer agent hunts bugs<br/>Claude fixes them")
-        G2{{"Gate 2: you review the diff"}}
-        C("Commit and push")
-    end
-
+    M(["/tack:milestone<br/>plan and audit"])
+    G(["/tack:go<br/>once per phase"])
+    P("Write a 10-line plan")
+    G1[["Gate 1 (risky only)<br/>you approve the plan"]]
+    B("Build in small steps<br/>fast checks after each")
+    V("Run the full suite")
+    R("Reviewer agent finds bugs<br/>Claude fixes them")
+    G2[["Gate 2<br/>you review the diff"]]
+    C("Commit and push")
     S(["/tack:ship<br/>PR · CI · merge · tag"])
 
-    M --> P
-    P -.-> G1 -.-> B
-    P --> B --> V --> R --> G2
+    M --> G --> P --> G1 --> B --> V --> R --> G2
     G2 -- approve --> C
     G2 -. changes .-> B
-    C -- next phase --> P
+    C -. next phase .-> G
     C -- last phase --> S
 
     classDef cmd fill:#e0e7ff,stroke:#4338ca,color:#1e1b4b
     classDef step fill:#f8fafc,stroke:#94a3b8,color:#0f172a
     classDef you fill:#fef3c7,stroke:#b45309,color:#451a03,stroke-width:2px
-    class M,S cmd
+    class M,G,S cmd
     class P,B,V,R,C step
     class G1,G2 you
-    style GO fill:transparent,stroke:#94a3b8,stroke-dasharray:5 5
 ```
 
-Tack waits for you at the amber hexagons, and Gate 1 only appears for risky phases.
+Tack waits for you at the two amber gates. Gate 1 only appears for risky phases.
 
 ## What the review looks like
 
