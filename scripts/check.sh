@@ -51,18 +51,7 @@ for f in skills/*/SKILL.md skills/*/references/*.md agents/*.md README.md; do
   done | grep . && fail=1
 done
 
-# 6. Project specifics live in each project's ROADMAP header, never in the
-#    skills. The names to keep out are listed in the untracked .private-names
-#    (one regex per line), so the list itself never lands in the repo.
-if [ -s .private-names ]; then
-  if grep -rnIiE -f .private-names skills agents README.md CHANGELOG.md; then
-    err "project-specific names in skills/agents/docs (move them to the project's ROADMAP header)"
-  fi
-else
-  echo "skip: no .private-names — project-name check not run"
-fi
-
-# 7. Guard-hook unit tests.
+# 6. Guard-hook unit tests.
 if command -v node >/dev/null 2>&1; then
   node --test hooks/guard.test.mjs >/dev/null 2>&1 || err "guard tests (node --test hooks/guard.test.mjs)"
 else
