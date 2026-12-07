@@ -1,4 +1,9 @@
-# Tack
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
+    <img src="assets/wordmark.svg" alt="Tack" width="300">
+  </picture>
+</h1>
 
 Plan a milestone, build it in small phases, and review each diff before it lands.
 
