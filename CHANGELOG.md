@@ -2,7 +2,9 @@
 
 All notable changes to Tack. Versions follow [semantic versioning](https://semver.org); while Tack is 0.x, minor versions may change behavior.
 
-## Unreleased
+## 0.4.0 — 2026-12-20
+
+Risky phases now write failing tests before any code, and a phase that touches a `Risky:` path becomes risky and stops for approval. `/tack:ship` can now stop before the release when its milestone review finds bugs. Projects without a `Risky:` line, `REVIEW.md` or `verify` skill see only the milestone review.
 
 - `/tack:ship` reviews the whole milestone before the release, for what breaks between phases. Bugs it finds stop the release until you fix them or say to ship anyway. Other findings are shown at the merge, never in the release notes, and you pick which go to the backlog.
 - A ROADMAP `Risky:` line lists git globs for the code where a mistake is costly. A phase that changes a matching path is risky, even when its ROADMAP item isn't marked; one that only finds out while building stops at that point.

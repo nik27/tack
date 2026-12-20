@@ -38,7 +38,7 @@ A milestone holds 2 to 5 phases. `/tack:milestone` plans and audits it. `/tack:g
 ```mermaid
 flowchart TD
     accTitle: How Tack runs a milestone
-    accDescr: /tack:milestone plans and audits the milestone. You then run /tack:go once per phase. It writes a short plan, waits for your approval only if the phase is risky, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Approving commits and pushes the phase; asking for changes sends it back to the build. You run /tack:go again for the next phase, and after the last one /tack:ship releases the milestone.
+    accDescr: /tack:milestone plans and audits the milestone. You then run /tack:go once per phase. It writes a short plan, waits for your approval only if the phase is risky, builds with fast checks after each step, runs the full suite and the reviewer agent, then waits for you to review the diff. Approving commits and pushes the phase; asking for changes sends it back to the build. You run /tack:go again for the next phase, and after the last one /tack:ship reviews the whole milestone and releases it.
 
     M(["/tack:milestone<br/>plan and audit"])
     G(["/tack:go<br/>once per phase"])
@@ -49,7 +49,7 @@ flowchart TD
     R("Reviewer agent<br/>finds bugs,<br/>Claude fixes")
     G2[["Gate 2<br/>you review<br/>the diff"]]
     C("Commit, push")
-    S(["/tack:ship<br/>PR, merge, tag"])
+    S(["/tack:ship<br/>review, PR, merge, tag"])
 
     M --> G --> P --> G1 --> B --> V --> R --> G2
     G2 -- approve --> C
@@ -110,7 +110,7 @@ Lost your place after `/clear` or a new session? `/tack:status` prints the posit
 | `/tack:milestone` | Plan the next release as 2 to 5 phases and audit the plan. Sets up `.tack/` on first use. |
 | `/tack:go` | Plan, build and review the next phase, stop at Gate 2, commit on approval. |
 | `/tack:quick` | The same loop for a small fix or chore, without a plan file. |
-| `/tack:ship` | Bump the version, open the release PR, watch CI, merge on approval, tag and publish. `/tack:ship patch` releases what landed on your trunk since the last tag. |
+| `/tack:ship` | Review the whole milestone, bump the version, open the release PR, watch CI, merge on approval, tag and publish. `/tack:ship patch` releases what landed on your trunk since the last tag. |
 | `/tack:status` | Show where you are and the one command to run next. |
 | `/tack:grill` | Interview you about a plan or design, one decision at a time. Say "grill me" at any gate. |
 
