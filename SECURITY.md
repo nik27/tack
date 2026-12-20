@@ -20,5 +20,5 @@ In scope:
 
 Out of scope:
 
-- Getting past the guard hook through a script file, an alias or a variable. The README documents this: the hook is a guardrail, not a sandbox.
+- Getting past the guard hook through a script file, an alias, a variable, or a gap the README lists under Guardrails. The README documents these: the hook is a guardrail, not a sandbox.
 - Vulnerabilities in Claude Code itself. Report those to Anthropic.
