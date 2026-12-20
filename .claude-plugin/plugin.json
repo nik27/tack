@@ -1,7 +1,7 @@
 {
   "name": "tack",
-  "version": "0.3.0",
-  "description": "Lean milestone → phase workflow for Claude Code: short phase plans, one diff review per phase, one milestone audit, bug-only pre-review, trunk-based releases.",
+  "version": "0.4.0",
+  "description": "Lean milestone → phase workflow for Claude Code: short phase plans, one diff review per phase, one milestone audit, bug-only pre-review, a milestone-wide review before each release, trunk-based releases.",
   "author": {
     "name": "nik27"
   },
