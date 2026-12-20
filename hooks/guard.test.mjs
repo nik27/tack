@@ -155,7 +155,10 @@ test('a branch switch that may have failed does not clear a push', () => {
     'git checkout milestone/1.2; git push', 'git checkout milestone/1.2\ngit push', 'git checkout milestone/1.2 || true; git push',
     'git checkout milestone/1.2 || true && git push', 'false && git checkout milestone/1.2; git push', 'true || git checkout milestone/1.2 && git push',
     'git checkout milestone/1.2 | tail -1 && git push', 'git checkout milestone/1.2 & git push', 'echo $(git checkout milestone/1.2) && git push',
-    'git checkout -b quick/x; git push -u origin HEAD', '(git checkout milestone/1.2; true) && git push', 'if true; then git checkout milestone/1.2; fi; git push',
+    'git checkout -b quick/x; git push -u origin HEAD', '(git checkout milestone/1.2; true) && git push',
+    '! git checkout milestone/1.2 && git push', '! (git checkout milestone/1.2) && git push', '! true | git checkout milestone/1.2 && git push', "! bash -c 'git checkout milestone/1.2' && git push",
+    'a=$(git checkout milestone/1.2) b=$(true) && git push', 'bash run.sh $(git checkout milestone/1.2) && git push', '(git checkout milestone/1.2 &) && git push', '((git checkout milestone/1.2) &) && git push',
+    '(git checkout milestone/1.2) | cat && git push', 'git push origin HEAD $(git checkout milestone/1.2)', 'if true; then git checkout milestone/1.2; fi; git push',
   ]) assert.match(run(dir, c) ?? '', /main/, `should deny: ${c}`);
   assert.match(run(dir, 'git checkout milestone/1.2; git push'), /join them with `&&`/);
   for (const c of [
