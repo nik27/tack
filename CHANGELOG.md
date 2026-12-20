@@ -2,7 +2,9 @@
 
 All notable changes to Tack. Versions follow [semantic versioning](https://semver.org); while Tack is 0.x, minor versions may change behavior.
 
-## Unreleased
+## 0.2.0 — 2026-12-20
+
+A stricter guard hook. Some commands that 0.1.0 let through are now blocked.
 
 - The guard hook also blocks `git commit -a`, `--no-verify`, `git stash drop` and `clear`, forced checkouts and switches, `git push --all` and `--mirror`, and a push that names no branch while `main` or the trunk is checked out.
 - A branch switch that may have failed doesn't clear the push after it: `git checkout x; git push` is judged by both branches, `git checkout x && git push` by `x`.
