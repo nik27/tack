@@ -86,7 +86,7 @@ test('text that only mentions a command is not one', () => {
 test('denies commits that sweep files in or skip hooks', () => {
   for (const c of [
     'git commit -a -m x', 'git commit -am x', 'git commit --all -m x', 'git commit -m x .', 'git stage -A', 'git add :/', 'git add ./*',
-    'git commit --no-verify -m x', 'git commit -nm x', 'git push --no-verify origin x', 'git -c core.hooksPath=/dev/null commit -m x', 'git commit --amen', 'git rebase --no-verify x', 'git add .//',
+    'git commit --no-verify -m x', 'git commit -nm x', 'git push --no-verify origin x', 'git -c core.hooksPath=/dev/null commit -m x', 'git commit --amen', 'git commit --am', 'git commit --al -m x', 'git push --no-v origin x', 'git rebase --no-verify x', 'git add .//',
   ]) assert.ok(checkBash(c), `should deny: ${c}`);
   for (const c of ['git commit -Skey -m x', 'git commit -mall', 'git commit --allow-empty -m x', 'git merge -n x', 'git add -An', 'git clean -fdn', 'git clean --dry-run -f', 'git add .tack/ROADMAP.md .github']) {
     assert.equal(checkBash(c), null, `should allow: ${c}`);
@@ -105,7 +105,7 @@ test('denies throwing away uncommitted or stashed work', () => {
 });
 
 test('denies pushes of every branch, and patterns that reach a protected one', () => {
-  for (const c of ['git push --all', 'git push --branches origin', 'git push --mirror', 'git push origin :', "git push origin 'refs/heads/*:refs/heads/*'", 'git push -o ci.skip origin main', 'git push origin heads/main', 'git push origin --delete main']) {
+  for (const c of ['git push --all', 'git push --branches origin', 'git push --mirror', 'git push --al', 'git push --mi', 'git push origin :', "git push origin 'refs/heads/*:refs/heads/*'", 'git push -o ci.skip origin main', 'git push origin heads/main', 'git push origin --delete main']) {
     assert.ok(checkBash(c), `should deny: ${c}`);
   }
   for (const c of ["git push origin 'refs/tags/*'", "git push origin 'refs/heads/milestone/*'", 'git push origin --delete milestone/1.2', 'git push origin main:refs/heads/copy']) {
@@ -147,6 +147,25 @@ test('a branch switch is remembered across cd, -C and subshells', () => {
     `git -C ${other} checkout main && git push`,
   ]) assert.equal(run(dir, c), null, `should allow: ${c}`);
   assert.equal(run(repo('main'), 'git checkout -b quick/x && cd .tack && git push -u origin HEAD'), null);
+});
+
+test('a branch switch that may have failed does not clear a push', () => {
+  const dir = repo('main');
+  for (const c of [
+    'git checkout milestone/1.2; git push', 'git checkout milestone/1.2\ngit push', 'git checkout milestone/1.2 || true; git push',
+    'git checkout milestone/1.2 || true && git push', 'false && git checkout milestone/1.2; git push', 'true || git checkout milestone/1.2 && git push',
+    'git checkout milestone/1.2 | tail -1 && git push', 'git checkout milestone/1.2 & git push', 'echo $(git checkout milestone/1.2) && git push',
+    'git checkout -b quick/x; git push -u origin HEAD', '(git checkout milestone/1.2; true) && git push',
+    '! git checkout milestone/1.2 && git push', '! (git checkout milestone/1.2) && git push', '! true | git checkout milestone/1.2 && git push', "! bash -c 'git checkout milestone/1.2' && git push",
+    'a=$(git checkout milestone/1.2) b=$(true) && git push', 'bash run.sh $(git checkout milestone/1.2) && git push', '(git checkout milestone/1.2 &) && git push', '((git checkout milestone/1.2) &) && git push',
+    '(git checkout milestone/1.2) | cat && git push', 'git push origin HEAD $(git checkout milestone/1.2)', 'if true; then git checkout milestone/1.2; fi; git push',
+  ]) assert.match(run(dir, c) ?? '', /main/, `should deny: ${c}`);
+  assert.match(run(dir, 'git checkout milestone/1.2; git push'), /join them with `&&`/);
+  for (const c of [
+    'git checkout milestone/1.2 && git pull --ff-only && git push', 'git checkout milestone/1.2 &&\n  git push', 'git checkout milestone/1.2 || git checkout -b milestone/1.2 && git push',
+    '(git checkout milestone/1.2) && git push', "bash -c 'git checkout milestone/1.2' && git push", 'git checkout milestone/1.2 2>&1 && git push',
+    'git status; git checkout -b quick/x && git add a && git commit -m x && git push -u origin HEAD', 'git checkout milestone/1.2; git push origin milestone/1.2',
+  ]) assert.equal(run(dir, c), null, `should allow: ${c}`);
 });
 
 test('a push is judged by its upstream too', () => {
