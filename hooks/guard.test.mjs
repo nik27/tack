@@ -45,6 +45,138 @@ test('allows what Tack does', () => {
   for (const c of allowed) assert.equal(checkBash(c), null, `should allow: ${c}`);
 });
 
+// A repo with main, develop and milestone/1.2, on `branch`.
+function repo(branch, header = '') {
+  const dir = tackProject(header);
+  const git = (...args) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  git('branch', 'develop');
+  git('branch', 'milestone/1.2');
+  git('checkout', '-q', branch);
+  return dir;
+}
+const run = (cwd, command) => check({ tool_name: 'Bash', cwd, tool_input: { command } });
+
+test('commands reads substitutions in quotes, redirections, keywords, functions, comments and wrappers', () => {
+  const push = ['git', 'push', '-f'];
+  for (const c of [
+    'echo "$(git push -f)"', 'echo "`git push -f`"', 'x=$(git push -f)', 'cat <(git push -f)',
+    'if true; then git push -f; fi', 'for b in a; do git push -f; done', '! git push -f', '{ git push -f; }',
+    'f() { git push -f; }; f', "# don't\ngit push -f", 'git push -f >/dev/null 2>&1', 'git push -f &>log',
+    'bash -lc "git push -f"', 'bash -euo pipefail -c "git push -f"', 'bash -l -c "git push -f"',
+    'timeout 30 git push -f', 'sudo -u x git push -f', 'env -i A=1 git push -f', 'git \\\n push -f',
+    "bash <<'E'\ngit push -f\nE", 'cat <<E\n$(git push -f)\nE', "git $'push' -f", 'function f { git push -f; }', "bash --rcfile x -c 'git push -f'", "cat <<'E'\nit's\nE\ngit push -f",
+  ]) assert.ok(commands(c).some((argv) => argv.join(' ') === push.join(' ')), `should find the push in: ${c}`);
+});
+
+test('text that only mentions a command is not one', () => {
+  for (const c of [
+    "git commit -F - <<'E'\ngit push --force\ngit add -A\nE",
+    "git commit -m \"$(cat <<'E'\nit's (not) a\ngit push --force\nE\n)\"",
+    'gh pr create --body-file - <<E\nsay \\"git push\\" then\ngit reset --hard\nE',
+    'cat <<E"O"F\n$(git push -f)\nEOF', 'git status # git push -f', "echo 'git push -f; git add -A'", 'git commit -m "-a"', 'git commit -m --amend',
+    'git commit -m "x\ngit stash drop"', 'echo git push -f', 'grep -rn "git clean -f" .',
+  ]) assert.equal(checkBash(c), null, `should allow: ${c}`);
+});
+
+test('denies commits that sweep files in or skip hooks', () => {
+  for (const c of [
+    'git commit -a -m x', 'git commit -am x', 'git commit --all -m x', 'git commit -m x .', 'git stage -A', 'git add :/', 'git add ./*',
+    'git commit --no-verify -m x', 'git commit -nm x', 'git push --no-verify origin x', 'git -c core.hooksPath=/dev/null commit -m x', 'git commit --amen', 'git rebase --no-verify x', 'git add .//',
+  ]) assert.ok(checkBash(c), `should deny: ${c}`);
+  for (const c of ['git commit -Skey -m x', 'git commit -mall', 'git commit --allow-empty -m x', 'git merge -n x', 'git add -An', 'git clean -fdn', 'git clean --dry-run -f', 'git add .tack/ROADMAP.md .github']) {
+    assert.equal(checkBash(c), null, `should allow: ${c}`);
+  }
+});
+
+test('denies throwing away uncommitted or stashed work', () => {
+  for (const c of [
+    'git stash drop', 'git stash drop stash@{1}', 'git stash clear', 'git checkout -f', 'git checkout --force main',
+    'git switch --discard-changes main', 'git switch -f main', 'git restore :/', 'git restore ./', "git restore '*'",
+    'git restore --staged --worktree .', 'git restore -SW .', 'git checkout HEAD -- .', 'git checkout :/',
+  ]) assert.ok(checkBash(c), `should deny: ${c}`);
+  for (const c of ['git stash push -u -- .tack/ROADMAP.md', 'git stash pop', 'git stash list', 'git restore -S .', 'git restore src/a.ts', 'git checkout -- src/a.ts', 'git switch milestone/1.2']) {
+    assert.equal(checkBash(c), null, `should allow: ${c}`);
+  }
+});
+
+test('denies pushes of every branch, and patterns that reach a protected one', () => {
+  for (const c of ['git push --all', 'git push --branches origin', 'git push --mirror', 'git push origin :', "git push origin 'refs/heads/*:refs/heads/*'", 'git push -o ci.skip origin main', 'git push origin heads/main', 'git push origin --delete main']) {
+    assert.ok(checkBash(c), `should deny: ${c}`);
+  }
+  for (const c of ["git push origin 'refs/tags/*'", "git push origin 'refs/heads/milestone/*'", 'git push origin --delete milestone/1.2', 'git push origin main:refs/heads/copy']) {
+    assert.equal(checkBash(c), null, `should allow: ${c}`);
+  }
+});
+
+test('a push that names no branch is judged by the branch checked out', () => {
+  const pushes = ['git push', 'git push origin', 'git push -u origin HEAD', 'git push origin @', 'git push 2>&1 | tail -3', 'git push origin "$(git branch --show-current)"', 'git push origin $(git rev-parse --abbrev-ref HEAD)'];
+  const onMain = repo('main');
+  const onDevelop = repo('develop', 'Trunk: develop\n');
+  const onMilestone = repo('milestone/1.2', 'Trunk: develop\n');
+  for (const c of pushes) {
+    assert.match(run(onMain, c) ?? '', /main/, `on main, should deny: ${c}`);
+    assert.match(run(onDevelop, c) ?? '', /develop/, `on the trunk, should deny: ${c}`);
+    assert.equal(run(onMilestone, c), null, `on the milestone, should allow: ${c}`);
+  }
+  for (const c of ['git push origin v1.2.0', 'git push --tags', 'git push origin HEAD:refs/heads/quick/x', 'git checkout -b quick/x && git push -u origin HEAD', 'git switch -c quick/x && git push -u origin HEAD', 'git checkout milestone/1.2 && git push']) {
+    assert.equal(run(onMain, c), null, `on main, should allow: ${c}`);
+  }
+  for (const c of ['git checkout main && git push', 'git switch develop; git push', 'git checkout missing.txt; git checkout main; git push']) {
+    assert.ok(run(onMilestone, c), `should deny: ${c}`);
+  }
+});
+
+test('a branch switch is remembered across cd, -C and subshells', () => {
+  const dir = repo('milestone/1.2', 'Trunk: develop\n');
+  const other = repo('milestone/1.2');
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'not-tack-'));
+  fs.mkdirSync(path.join(dir, 'sub'));
+  for (const c of [
+    'git checkout main && cd sub && git push', 'git checkout develop && cd . && git push', `git checkout main && cd ${dir} && git push`,
+    'cd sub; git checkout main; cd ..; git push', '(git checkout main) && git push', "bash -c 'git checkout main'; git push",
+    'git checkout main && git checkout milestone/1.2 && git checkout - && git push', 'git checkout -t origin/main && git push',
+  ]) assert.ok(run(dir, c), `should deny: ${c}`);
+  assert.ok(run(plain, `git -C ${dir} checkout main && git -C ${dir} push`));
+  for (const c of [
+    'git checkout main && git checkout - && git push', 'git checkout main && git checkout milestone/1.2 && cd sub && git push',
+    `git -C ${other} checkout main && git push`,
+  ]) assert.equal(run(dir, c), null, `should allow: ${c}`);
+  assert.equal(run(repo('main'), 'git checkout -b quick/x && cd .tack && git push -u origin HEAD'), null);
+});
+
+test('a push is judged by its upstream too', () => {
+  const dir = repo('milestone/1.2');
+  for (const [k, v] of [['remote.origin.url', dir], ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], ['branch.milestone/1.2.remote', 'origin'], ['branch.milestone/1.2.merge', 'refs/heads/main'], ['push.default', 'upstream']]) {
+    spawnSync('git', ['config', k, v], { cwd: dir });
+  }
+  spawnSync('git', ['fetch', '-q', 'origin'], { cwd: dir });
+  assert.match(run(dir, 'git push') ?? '', /main/);
+});
+
+test('cd and -C are followed, into a Tack project and between them', () => {
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'not-tack-'));
+  const onMain = repo('main');
+  const onMilestone = repo('milestone/1.2');
+  assert.ok(run(plain, `cd ${onMain} && git push`));
+  assert.ok(run(plain, `git -C ${onMain} push`));
+  assert.ok(run(onMilestone, `cd "${onMain}" && git push`));
+  assert.equal(run(onMain, `cd ${onMilestone} && git push`), null);
+  assert.ok(run(onMain, `(cd ${onMilestone} && git push); git push`), 'a subshell cd ends with it');
+  assert.ok(run(onMain, `cd ${plain} && git push -f origin x`), 'leaving the project keeps the guard');
+  assert.equal(run(plain, 'git push'), null);
+});
+
+test('hostile or unfinished input ends, and quickly', () => {
+  const start = Date.now();
+  for (const c of [`git add ${'.'.repeat(5000)}x`, '$('.repeat(2000), '"$('.repeat(1000), 'cat <<E', 'cat <<E\nx', "echo 'x", '`', '((((', 'a=(', 'git', 'git -C', 'bash -c', '\\', 'git push -o']) checkBash(c);
+  assert.ok(Date.now() - start < 2000);
+});
+
 test('check guards Bash only, and does nothing outside a Tack project', () => {
   const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'not-tack-'));
   assert.equal(check({ tool_name: 'Bash', cwd: plain, tool_input: { command: 'git push --force' } }), null);
@@ -63,6 +195,10 @@ test('the hook process exits 2 with the reason on stderr, 0 otherwise', () => {
   r = run(JSON.stringify({ tool_name: 'Bash', cwd: dir, tool_input: { command: 'git status' } }));
   assert.equal(r.status, 0);
   assert.equal(run('not json').status, 0);
+  const link = path.join(dir, 'linked.mjs');
+  fs.symlinkSync(hook, link);
+  r = spawnSync('node', [link], { input: JSON.stringify({ tool_name: 'Bash', cwd: dir, tool_input: { command: 'git add -A' } }), encoding: 'utf8' });
+  assert.equal(r.status, 2, 'runs through a symlinked plugin directory');
 });
 
 test('readTrunk reads the ROADMAP Trunk: line, with or without backticks', () => {
