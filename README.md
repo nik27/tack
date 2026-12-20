@@ -26,8 +26,9 @@ Tack keeps each review small and each failure early:
 - **Short phases.** A phase is a ten-line plan with 3 to 5 acceptance criteria and an explicit "out of scope" list. Claude builds against it and keeps unrelated ideas out of the code.
 - **Checks during the build.** Your fast command (lint, types, unit tests) runs after every step. The full suite runs once, and it must pass before you see anything. If a file changes after that, the phase can't be committed until the suite passes again.
 - **A bug hunt before your review.** A reviewer agent reads the diff against the phase goal and reports bugs and stray changes. Claude fixes them first. Ideas outside the goal go on a list, and you pick which ones to keep.
-- **One stop per phase.** You review the diff and the test evidence, then approve. Phases that touch auth, payments, data migrations or an API other software depends on also stop for plan approval.
+- **One stop per phase.** You review the diff and the test evidence, then approve. Phases that touch auth, payments, data migrations or an API other software depends on also stop for plan approval, and get failing tests for their acceptance criteria before any code. List those paths in a `Risky:` line and a phase that strays into them stops when it does, then writes its failing tests.
 - **One audit per milestone.** Before any code, an agent checks the milestone plan against your codebase and works backward from an imagined production failure.
+- **One review per release.** Each phase is reviewed alone, so before the release a reviewer reads the whole milestone for what breaks between phases.
 - **Releases through a PR.** `/tack:ship` bumps the version, opens the PR, watches CI, and merges when you say so.
 
 ## How it works
@@ -130,6 +131,7 @@ Lost your place after `/clear` or a new session? `/tack:status` prints the posit
 Verify: `pnpm check && pnpm test`
 Fast: `pnpm lint && pnpm test:unit`
 Version: package.json version
+Risky: src/sync/** migrations/**
 
 ## Offline sync
 Queue writes locally and replay them on reconnect.
@@ -141,7 +143,7 @@ Queue writes locally and replay them on reconnect.
 Accepted: clock skew between devices (audit F-3)
 ```
 
-`Verify:` is the only required line. Tack asks for any other line the first time it needs it. Add `Release: none` if you don't want tags and GitHub releases, and `Trunk: develop` if you integrate on a `develop` branch.
+`Verify:` is the only required line. Tack asks for any other line the first time it needs it. Add `Release: none` if you don't want tags and GitHub releases, `Trunk: develop` if you integrate on a `develop` branch, and `Risky:` with git globs for the code where a mistake is costly.
 
 ## Using a develop branch
 
@@ -194,7 +196,9 @@ The check on untested phase commits has gaps of its own. It lets the commit thro
 The agents and the plan template are Markdown files you can edit:
 
 - `agents/auditor.md`: what the milestone audit looks for. Runs on `opus`, once per milestone.
-- `agents/reviewer.md`: the bug hunt. Runs on `sonnet` every phase and switches to `opus` for large or risky diffs.
+- `agents/reviewer.md`: the bug hunt. Runs on `sonnet` every phase, on `opus` for large or risky diffs and once per milestone before the release.
+- `REVIEW.md` at your project root: rules the reviewer checks besides your CLAUDE.md, such as "every query filters by tenant". Optional.
+- A `verify` skill in your project's `.claude/skills/`: `/tack:go` and `/tack:quick` run manual checks through it before you review, and shows you what it saw. You still decide whether they pass. Optional.
 - `skills/go/references/plan-template.md`: the shape of a phase plan.
 
 ## Contributing

@@ -12,8 +12,9 @@ Plan the next release as 2–5 small phases, audited once. The first run in a pr
 ## 0. Bootstrap (only if `.tack/` is missing)
 
 1. **Verify commands**, from the project CLAUDE.md, confirmed with the user once: `Verify:` is the full suite (integration included), run once per phase; `Fast:` (optional) is lint, types and unit tests, under a minute, run after each step.
-2. **Trunk:** the branch milestones start from and return to: `main`, or `develop` if the team integrates there. Not `main` → write `Trunk: <branch>` in the header. `git ls-remote --heads origin <trunk>`; missing → propose creating it from the default branch tip; ask once.
-3. Write the ROADMAP header below and an empty `.tack/BACKLOG.md` (`# Backlog`).
+2. **Risky paths** (optional): globs for the code where a mistake is costly (auth, tenancy, payments, migrations, an API others consume), from the project layout, confirmed with the user once. They go in a `Risky:` line.
+3. **Trunk:** the branch milestones start from and return to: `main`, or `develop` if the team integrates there. Not `main` → write `Trunk: <branch>` in the header. `git ls-remote --heads origin <trunk>`; missing → propose creating it from the default branch tip; ask once.
+4. Write the ROADMAP header below and an empty `.tack/BACKLOG.md` (`# Backlog`).
 
 ## 1. Gather
 
@@ -25,7 +26,7 @@ Agree the theme, what is explicitly out, which research docs are authoritative, 
 
 ## 3. Propose and audit
 
-1. Draft: milestone name and version (minor bump unless told otherwise); 2–5 phases, each independently committable, ordered by dependency, riskiest assumption first. Per phase: number (continuing the highest `type(NNN)` commit scope in `git log`, else 001), slug, one-line focus. Mark `[risky]` the phases that change auth or tenancy, payments, data migrations, or an API other software consumes.
+1. Draft: milestone name and version (minor bump unless told otherwise); 2–5 phases, each independently committable, ordered by dependency, riskiest assumption first. Per phase: number (continuing the highest `type(NNN)` commit scope in `git log`, else 001), slug, one-line focus. Mark `[risky]` the phases that change auth or tenancy, payments, data migrations, or an API other software consumes, or a path matching `Risky:`.
 2. Spawn **`tack:auditor`**. Brief: the draft text, project dir, CLAUDE.md paths.
 3. Dispositions: **MUST-FIX** → change the phase list, noted `(audit F-n)`; a MUST-FIX that adds a phase is shown to the user. **DEFER** → one BACKLOG line each. **ACCEPT** → an `Accepted:` line. Nothing else enters scope.
 4. Verdict `rethink` → present the reason and go back to §2.
@@ -59,6 +60,7 @@ Verify: `<full suite>`
 Fast: `<lint, types, unit tests>`
 Version: <file> <field>[ + <file> <field>…]
 Trunk: <branch, when it is not main>
+Risky: <git globs, space-separated: src/auth/** db/migrations/**>
 ```
 
 Only `Verify:` is required. A skill that needs a missing line confirms it once and writes it in. `Trunk:` defaults to `main`; `Release: none` opts out of tags and GitHub releases. Unknown lines are kept.
