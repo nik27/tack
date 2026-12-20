@@ -17,14 +17,16 @@ const isShell = (word) => /(^|\/)(ba|z|da|k)?sh$/.test(word || '');
 // Stands for the output of a command substitution.
 const OUTPUT = '$()';
 
-// Parses shell text into nodes: { argv, subs, op, unsure }. `op` is what joins the command
-// to the one before it: `&&`, `||` or `;` (which also stands for a newline, a pipe
-// and `&`); a first command has `&&`, as it runs whenever its parent does. `unsure` marks a
-// command whose success doesn't show: negated, piped, in the background, or run for
-// its output. `subs` holds the node lists the
-// command runs on the side: `$(…)`, backticks, `(…)`, `sh -c '…'`, `eval`, and a
-// heredoc fed to a shell. Other heredoc text, comments and redirections are
-// dropped. Reads until `stop` (a closing `)` or backtick). Not a full shell parser.
+// Parses shell text into nodes: { argv, subs, op, unsure, aside }.
+// - `subs`: the node lists the command runs on the side: `$(…)`, backticks, `(…)`,
+//   `sh -c '…'`, `eval`, and a heredoc fed to a shell.
+// - `op`: what joins it to the command before: `&&`, `||` or `;` (also a newline
+//   and `&`). First commands and those after a pipe have `&&`: they run whenever
+//   their parent or the pipe's first command does.
+// - `unsure`: its own success doesn't show, as it is negated, piped or in the background.
+// - `aside`: the success of its `subs` doesn't decide its own.
+// Other heredoc text, comments and redirections are dropped. Reads until `stop`
+// (a closing `)` or backtick). Not a full shell parser.
 function parse(text, start = 0, stop = null) {
   const nodes = [];
   let node = { argv: [], subs: [] };
@@ -131,7 +133,8 @@ function parse(text, start = 0, stop = null) {
       const joined = c !== ';' && c !== ')' && text[i + 1] === c;
       const alone = !joined && (c === '|' || c === '&');
       if (joined) i++;
-      endCmd(joined ? c + c : ';');
+      // A pipe's next command runs whenever the one before it does.
+      endCmd(joined ? c + c : alone && c === '|' ? '&&' : ';');
       if (alone && nodes.length) nodes.at(-1).unsure = true;
       if (alone && c === '|') node.unsure = true;
     } else if (c === '(') {
@@ -178,11 +181,10 @@ function expand({ argv: raw, subs, op, unsure }) {
     op,
     subs: script === undefined ? subs : [...subs, parse(script).nodes],
     // Only a lone `(…)`, `sh -c` or `eval` passes on how its commands ended.
-    unsure: unsure || raw.includes('!') || (subs.length > 0 && (raw.length > 0 || script !== undefined)),
+    aside: subs.length > 0 && (raw.length > 0 || script !== undefined),
+    unsure: unsure || raw.includes('!'),
   });
-  if (isShell(argv[0])) {
-    return node(shellScript(argv).script);
-  }
+  if (isShell(argv[0])) return node(shellScript(argv).script);
   return node(argv[0] === 'eval' ? argv.slice(1).join(' ') : undefined);
 }
 
@@ -333,7 +335,7 @@ function checkGit({ sub, args, settings }, trunk, context) {
     if (has('f', '--force', '--force-with-lease', '--force-if-includes') || operands.some((r) => r.startsWith('+'))) return 'Tack never force-pushes.';
     if (has('--all', '--branches', '--mirror')) return 'Tack pushes one branch at a time — `--all` and `--mirror` reach the trunk too. Name the branch.';
     const target = pushTargets(opts, { ...context, isProtected }).find(isProtected);
-    if (target) return `Tack never pushes to ${target} directly — changes reach it through PRs (/tack:ship).${context.current().length > 1 ? ' The branch switch before this push might fail: join them with `&&`, or name the branch.' : ''}`;
+    if (target) return `Tack never pushes to ${target} directly — changes reach it through PRs (/tack:ship).${context.current().length > 1 ? ' A branch switch earlier in this command might fail: join every command from it to the push with `&&`, or name the branch.' : ''}`;
   }
   if (sub === 'reset' && has('--hard')) return 'Tack never hard-resets — revert, or ask the user.';
   if (sub === 'clean' && has('f', '--force') && !has('n', '--dry-run')) return '`git clean -f` deletes untracked work — ask the user.';
@@ -377,20 +379,25 @@ function switchedTo(sub, args, dir, previous) {
 // `&&` chain worked, `all` whatever failed. Any other operator falls back to `all`.
 function trackHeads(heads, op) {
   const earlier = new Map([...heads].map(([at, head]) => [at, head.ok]));
-  const doubt = () => {
-    for (const head of heads.values()) head.ok = head.all;
-  };
-  if (op !== '&&') doubt();
+  if (op !== '&&') for (const head of heads.values()) head.ok = head.all;
+  const before = new Map([...heads].map(([at, head]) => [at, { head, ok: head.ok }]));
   return {
-    doubt,
     get: (at, onDisk) => heads.get(at)?.ok ?? new Set([onDisk]),
     previous: (at) => heads.get(at)?.previous,
     switch(at, onDisk, branch) {
       const { ok, all } = heads.get(at) ?? { ok: new Set([onDisk]), all: new Set([onDisk]) };
       heads.set(at, { ok: new Set([branch]), all: new Set([...all, branch]), previous: [...ok].at(-1) });
     },
+    // Doubt falls on the switches this command made, never on an earlier one.
+    settle(doubt) {
+      for (const [at, head] of heads) {
+        if (before.get(at)?.head === head) head.ok = before.get(at).ok;
+        else if (doubt) head.ok = head.all;
+      }
+    },
     // After `a || b`, either one may be what worked.
-    end() {
+    end(doubt) {
+      this.settle(doubt);
       if (op === '||') for (const [at, head] of heads) head.ok = new Set([...(earlier.get(at) ?? head.all), ...head.ok]);
     },
   };
@@ -400,13 +407,13 @@ function trackHeads(heads, op) {
 // belongs to the checkout, so `state.heads` (by git dir) is shared by all.
 // `trunkAt(dir)` gives the project's trunk, null for none set, undefined outside a project.
 function walk(nodes, state, trunkAt) {
-  for (const { argv, subs, op, unsure } of nodes) {
+  for (const { argv, subs, op, unsure, aside } of nodes) {
     const heads = trackHeads(state.heads, op);
     for (const inner of subs) {
       const reason = walk(inner, { ...state }, trunkAt);
       if (reason) return reason;
     }
-    if (unsure) heads.doubt();
+    heads.settle(unsure || aside);
     if (argv[0] === 'cd') state.dir = enter(state.dir, argv.slice(1).find((a) => !/^-./.test(a)) ?? os.homedir());
     if (path.basename(argv[0] || '') === 'git') {
       const parts = gitParts(argv);
@@ -428,8 +435,7 @@ function walk(nodes, state, trunkAt) {
         if (branch) heads.switch(at, onDisk(), branch);
       }
     }
-    if (unsure) heads.doubt();
-    heads.end();
+    heads.end(unsure);
   }
   return null;
 }

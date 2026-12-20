@@ -160,12 +160,28 @@ test('a branch switch that may have failed does not clear a push', () => {
     'a=$(git checkout milestone/1.2) b=$(true) && git push', 'bash run.sh $(git checkout milestone/1.2) && git push', '(git checkout milestone/1.2 &) && git push', '((git checkout milestone/1.2) &) && git push',
     '(git checkout milestone/1.2) | cat && git push', 'git push origin HEAD $(git checkout milestone/1.2)', 'if true; then git checkout milestone/1.2; fi; git push',
   ]) assert.match(run(dir, c) ?? '', /main/, `should deny: ${c}`);
-  assert.match(run(dir, 'git checkout milestone/1.2; git push'), /join them with `&&`/);
+  assert.match(run(dir, 'git checkout milestone/1.2; git push'), /might fail/);
   for (const c of [
     'git checkout milestone/1.2 && git pull --ff-only && git push', 'git checkout milestone/1.2 &&\n  git push', 'git checkout milestone/1.2 || git checkout -b milestone/1.2 && git push',
     '(git checkout milestone/1.2) && git push', "bash -c 'git checkout milestone/1.2' && git push", 'git checkout milestone/1.2 2>&1 && git push',
     'git status; git checkout -b quick/x && git add a && git commit -m x && git push -u origin HEAD', 'git checkout milestone/1.2; git push origin milestone/1.2',
   ]) assert.equal(run(dir, c), null, `should allow: ${c}`);
+});
+
+test('commands between a switch and its push do not cast doubt on the switch', () => {
+  const dir = repo('main');
+  for (const c of [
+    'git checkout -b quick/x && git add a.txt && git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)" && git push -u origin HEAD',
+    "git checkout -b quick/x && git commit -F - <<'EOF' && git push -u origin HEAD\nfix: x\nEOF",
+    'git checkout milestone/1.2 && git commit -m "$(date; date)" && git push', 'git checkout milestone/1.2 && git push -u origin "$(git branch --show-current)"',
+    'git checkout -b "quick/$(date +%s)" && git push -u origin HEAD', 'git checkout milestone/1.2 && git status | head && git push',
+    'git checkout milestone/1.2 && git pull --rebase 2>&1 | tail -3 && git push', 'git checkout -b x && git push -u origin HEAD 2>&1 | tail -3',
+    'git checkout milestone/1.2 && git push &', 'git checkout milestone/1.2 && ! false && git push', 'git checkout milestone/1.2 && (true; true) && git push',
+  ]) assert.equal(run(dir, c), null, `should allow: ${c}`);
+  for (const c of [
+    'git checkout milestone/1.2; git commit -m "$(date)" && git push', 'git checkout milestone/1.2 && git status | head; git push', 'git checkout milestone/1.2 && git push || git push -u origin HEAD',
+    'git checkout milestone/1.2 && git status | git checkout main && git push', 'git checkout milestone/1.2 && echo $(git checkout main) && git push',
+  ]) assert.match(run(dir, c) ?? '', /main/, `should deny: ${c}`);
 });
 
 test('a push is judged by its upstream too', () => {
