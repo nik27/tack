@@ -26,7 +26,7 @@ If you also have Tack installed from the marketplace, disable that copy first so
 bash scripts/check.sh
 ```
 
-It validates the plugin with `claude plugin validate --strict` (when the Claude CLI is on your path), runs the guard hook tests, and checks that every command, agent and relative link the docs mention exists. CI runs the same script on every pull request.
+It validates the plugin with `claude plugin validate --strict` (when the Claude CLI is on your path), runs the hook tests, and checks that every command, agent and relative link the docs mention exists. CI runs the same script on every pull request.
 
 Also:
 

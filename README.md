@@ -24,7 +24,7 @@ Give Claude a big task and you get a big diff: two thousand lines, a refactor yo
 Tack keeps each review small and each failure early:
 
 - **Short phases.** A phase is a ten-line plan with 3 to 5 acceptance criteria and an explicit "out of scope" list. Claude builds against it and keeps unrelated ideas out of the code.
-- **Checks during the build.** Your fast command (lint, types, unit tests) runs after every step. The full suite runs once, and it must pass before you see anything.
+- **Checks during the build.** Your fast command (lint, types, unit tests) runs after every step. The full suite runs once, and it must pass before you see anything. If a file changes after that, the phase can't be committed until the suite passes again.
 - **A bug hunt before your review.** A reviewer agent reads the diff against the phase goal and reports bugs and stray changes. Claude fixes them first. Ideas outside the goal go on a list, and you pick which ones to keep.
 - **One stop per phase.** You review the diff and the test evidence, then approve. Phases that touch auth, payments, data migrations or an API other software depends on also stop for plan approval.
 - **One audit per milestone.** Before any code, an agent checks the milestone plan against your codebase and works backward from an imagined production failure.
@@ -168,11 +168,12 @@ For most projects, deploying from tags and letting CI fast-forward `main` keeps 
 
 ## Guardrails
 
-The plugin installs a `PreToolUse` hook that blocks the git commands Tack never runs:
+The plugin installs a `PreToolUse` hook that blocks these git commands:
 
 - **Broad staging:** `git add -A`, `-u` or `.`, and `git commit -a`.
 - **Rewriting or skipping:** `git commit --amend`, force pushes, and `--no-verify`.
 - **Pushes to `main`, `master` or your trunk**, also when the push names no branch and you have one of them checked out, and `git push --all` or `--mirror`.
+- **Untested phase commits:** a `type(NNN):` commit when no full verify has passed, or when a file going into it changed since.
 - **Losing work:** `git reset --hard`, `git clean -f`, `git stash drop` or `clear`, a forced checkout or switch, and discarding all changes.
 
 It acts only in repos that have `.tack/ROADMAP.md`. Promoting `develop` to `main` stays a human or CI step for the same reason. If you do want one of these, run it yourself in a terminal.
@@ -184,7 +185,7 @@ The hook reads chained commands, `$(…)`, `sh -c` and `eval`, and follows `cd` 
 - Claude Code, git, and the [GitHub CLI](https://cli.github.com) (`gh`), signed in. Your project lives on GitHub.
 - A trunk branch, `main` unless you set `Trunk:`. Each milestone branches off it as `milestone/X.Y` and returns by PR with a merge commit. Quick fixes on the trunk get a `quick/<slug>` branch.
 - A command that runs your full test suite. A fast command (under a minute) is optional and runs after each step.
-- Node 18 or later, for the guard hook.
+- Node 18 or later, for the guard hook, and `bash`, which runs your `Verify:` command.
 
 ## Customizing
 
@@ -202,7 +203,7 @@ Issues and pull requests are welcome. Before you open a PR, run:
 scripts/check.sh
 ```
 
-It validates the plugin with `claude plugin validate --strict`, runs the guard hook tests, and checks that every skill and agent the docs mention exists and every relative link resolves. See [CHANGELOG.md](CHANGELOG.md) for release history.
+It validates the plugin with `claude plugin validate --strict`, runs the hook tests, and checks that every skill and agent the docs mention exists and every relative link resolves. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers branches, testing and commit messages. By taking part in this project you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 

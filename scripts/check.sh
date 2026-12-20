@@ -51,11 +51,11 @@ for f in skills/*/SKILL.md skills/*/references/*.md agents/*.md README.md; do
   done | grep . && fail=1
 done
 
-# 6. Guard-hook unit tests.
+# 6. Hook unit tests.
 if command -v node >/dev/null 2>&1; then
-  node --test hooks/guard.test.mjs >/dev/null 2>&1 || err "guard tests (node --test hooks/guard.test.mjs)"
+  node --test hooks/*.test.mjs >/dev/null 2>&1 || err "hook tests (node --test hooks/*.test.mjs)"
 else
-  echo "skip: node not found — guard tests not run"
+  echo "skip: node not found — hook tests not run"
 fi
 
 [ "$fail" -eq 0 ] && echo "ok: all checks passed"

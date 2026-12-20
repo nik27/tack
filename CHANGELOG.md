@@ -2,6 +2,10 @@
 
 All notable changes to Tack. Versions follow [semantic versioning](https://semver.org); while Tack is 0.x, minor versions may change behavior.
 
+## Unreleased
+
+- The guard hook refuses a phase commit (`type(NNN): …`) when no full verify has passed, or when a file going into it changed since. `/tack:go` now runs `Verify:` through `hooks/verify.mjs`, which records the files it passed on inside the git directory. Edits under `.tack/`, other commits, and changed files the commit leaves out are not affected.
+
 ## 0.2.0 — 2026-12-20
 
 A stricter guard hook. Some commands that 0.1.0 let through are now blocked.
