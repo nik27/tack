@@ -180,6 +180,8 @@ It acts only in repos that have `.tack/ROADMAP.md`. Promoting `develop` to `main
 
 The hook reads chained commands, `$(…)`, `sh -c` and `eval`, and follows `cd` and branch switches. A script file, an alias or a value held in a variable gets past it, and it doesn't cover `gh`, so treat it as a seatbelt, protect your branches on GitHub, and keep your own review.
 
+The check on untested phase commits has gaps of its own. It lets the commit through when git can't work out within a few seconds what it contains, and it doesn't recognize a phase commit whose message isn't in the command (`git commit -C`, or one typed in an editor). It can't see a file edited in the same command as the commit, and it trusts the record of the last verify, which is a plain file in the git directory.
+
 ## Requirements
 
 - Claude Code, git, and the [GitHub CLI](https://cli.github.com) (`gh`), signed in. Your project lives on GitHub.
