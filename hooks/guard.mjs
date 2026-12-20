@@ -3,12 +3,14 @@
 // Active only inside a Tack project (.tack/ROADMAP.md): no broad staging, no
 // amend, no skipped git hooks, no force-push, no pushes to main/master or the
 // ROADMAP's `Trunk:` branch, nothing that throws away uncommitted or stashed
-// work. A guardrail, not a sandbox.
+// work, no phase commit of files the full verify hasn't passed on. A guardrail,
+// not a sandbox.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { RUN, lastVerified, list, project, projectRoot, snapshot, upcoming } from './verify.mjs';
 
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{']);
 // Commands that run the command after them, with the short options that take a value.
@@ -258,6 +260,7 @@ function options(sub, args) {
   const letters = new Map();
   const names = new Map();
   const operands = [];
+  const messages = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--') {
@@ -266,13 +269,15 @@ function options(sub, args) {
     }
     if (a.startsWith('--')) {
       const name = a.split('=')[0];
-      const takes = !a.includes('=') && long.includes(name);
+      const takes = !a.includes('=') && long.some((l) => l === name || (name.length > 3 && l.startsWith(name)));
       names.set(name, takes ? args[++i] : a.slice(name.length + 1));
+      if (name.length > 3 && '--message'.startsWith(name)) messages.push(names.get(name));
     } else if (/^-./.test(a)) {
       for (let j = 1; j < a.length; j++) {
         const takes = short.includes(a[j]);
         const rest = a.slice(j + 1);
         letters.set(a[j], takes ? rest || args[++i] : rest);
+        if (a[j] === 'm') messages.push(letters.get('m'));
         if (takes || attached.includes(a[j])) break;
       }
     } else operands.push(a);
@@ -280,6 +285,7 @@ function options(sub, args) {
   const named = (n) => [...names.keys()].find((name) => name === n || (name.length > 2 && n.startsWith(name)));
   return {
     operands,
+    messages,
     has: (...flags) => flags.some((f) => (f.startsWith('--') ? named(f) !== undefined : letters.has(f))),
     value: (...flags) => flags.map((f) => (f.startsWith('--') ? names.get(named(f)) : letters.get(f))).find((v) => v !== undefined),
   };
@@ -346,6 +352,52 @@ function checkGit({ sub, args, settings }, trunk, context) {
   return null;
 }
 
+const PHASE = /^\s*[a-z]+\(\d{3,}\)!?:/;
+
+// Whether a commit is a phase's: its subject starts `type(NNN):`. A subject the
+// argv doesn't hold is looked for in the command: the first line of a heredoc,
+// or the start of a quoted string.
+function isPhaseCommit({ messages, value }, dir, text) {
+  const file = value('F', '--file');
+  if (!messages.length && !file) return false;
+  if (messages.length && !/^\s*([a-z]+\()?[$`]/.test(messages[0])) return PHASE.test(messages[0]);
+  const at = file && path.resolve(dir, file);
+  if (at && fs.existsSync(at) && fs.statSync(at).isFile()) {
+    const name = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp(`(>\\|?|\\btee\\b[^\\n;|&]*)\\s*["']?${name}`).test(text)) return PHASE.test(fs.readFileSync(at, 'utf8'));
+  }
+  const subjects = [];
+  const rest = text.replace(/<<-?[ \t]*(["']?)\\?(\w+)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2(?![^\s)"'`;])/g, (_, q, end, tail, body) => {
+    subjects.push(body);
+    return tail;
+  });
+  return subjects.some((s) => PHASE.test(s)) || /["'][ \t]*[a-z]+\(\d{3,}\)!?:/.test(rest);
+}
+
+// The paths an add, rm, mv or commit names, for `upcoming`.
+function named(sub, { operands, has }, dir) {
+  const unsure = has('--pathspec-from-file') || operands.some((p) => /[$`{]|^~/.test(p));
+  return { sub, dir, operands, unsure, include: has('i', '--include') };
+}
+
+// A reason to refuse a phase commit: the full verify never passed, or the
+// commit would take a file that isn't as the verify saw it.
+function unverified(found, staging, commit) {
+  const going = upcoming(found.tree, staging, commit, 3000);
+  if (!going) return null;
+  const again = `Run the full verify in its own command, \`${RUN}\`, then commit.`;
+  const record = lastVerified(found);
+  if (!record) return `No passing full verify is recorded for this phase. ${again}`;
+  const first = 'To delete or rename a file, do that first, in its own command.';
+  if (staging.some(({ sub, unsure }) => unsure && (sub === 'rm' || sub === 'mv'))) return `Can't tell which files this deletes or renames before the commit. ${first} ${again}`;
+  const stale = [...new Set(going.filter(([f, entry]) => entry !== record.files[f]).map(([f]) => f))].sort();
+  if (!stale.length) return null;
+  const now = snapshot(found.tree, 3000) ?? {};
+  const edited = stale.filter((f) => now[f] !== record.files[f]);
+  if (edited.length) return `Changed since the last full verify: ${list(edited)}. ${again} If a file changed after the user approved the diff, show them that change first.`;
+  return `The commit would take something other than the verified files on disk: ${list(stale)}. Stage them as they are on disk. ${first} ${again}`;
+}
+
 // A git query's output, or null when it fails.
 function git(dir, ...args) {
   try {
@@ -404,7 +456,8 @@ function trackHeads(heads, op) {
 }
 
 // Walks the commands in order. `cd` lasts as long as its shell; a branch switch
-// belongs to the checkout, so `state.heads` (by git dir) is shared by all.
+// belongs to the checkout, so `state.heads` (by git dir) is shared by all, and so
+// is `state.staging`. `state.text` is the whole command.
 // `trunkAt(dir)` gives the project's trunk, null for none set, undefined outside a project.
 function walk(nodes, state, trunkAt) {
   for (const { argv, subs, op, unsure, aside } of nodes) {
@@ -429,6 +482,13 @@ function walk(nodes, state, trunkAt) {
       };
       const reason = trunk === undefined ? null : checkGit(parts, trunk, { current, destination, subs });
       if (reason) return reason;
+      const opts = options(parts.sub, parts.args);
+      if (['add', 'stage', 'rm', 'mv'].includes(parts.sub) && !opts.has('n', '--dry-run')) state.staging.push(named(parts.sub, opts, dir));
+      if (parts.sub === 'commit' && state.text !== undefined && isPhaseCommit(opts, dir, state.text)) {
+        const found = project(dir);
+        const stale = found && unverified(found, state.staging, named('commit', opts, dir));
+        if (stale) return stale;
+      }
       if (parts.sub === 'checkout' || parts.sub === 'switch') {
         const at = checkout();
         const branch = switchedTo(parts.sub, parts.args, dir, heads.previous(at));
@@ -441,7 +501,7 @@ function walk(nodes, state, trunkAt) {
 }
 
 export function checkBash(command, trunk = null, cwd = process.cwd()) {
-  return walk(parse(command).nodes, { dir: cwd, heads: new Map() }, () => trunk);
+  return walk(parse(command).nodes, { dir: cwd, heads: new Map(), staging: [] }, () => trunk);
 }
 
 // The ROADMAP header's `Trunk: <branch>` line, or null (the trunk is main).
@@ -452,11 +512,8 @@ export function readTrunk(roadmap) {
 
 // The trunk of the Tack project `start` is in, or undefined outside one.
 function projectTrunk(start) {
-  for (let d = path.resolve(start); ; d = path.dirname(d)) {
-    const roadmap = path.join(d, '.tack', 'ROADMAP.md');
-    if (fs.existsSync(roadmap)) return readTrunk(fs.readFileSync(roadmap, 'utf8'));
-    if (path.dirname(d) === d) return undefined;
-  }
+  const root = projectRoot(start);
+  return root && readTrunk(fs.readFileSync(path.join(root, '.tack', 'ROADMAP.md'), 'utf8'));
 }
 
 // The whole decision for one PreToolUse event → a denial reason or null.
@@ -469,7 +526,8 @@ export function check(input) {
     const trunk = projectTrunk(dir);
     return trunk === undefined ? home : trunk;
   };
-  return walk(parse(String(input.tool_input?.command || '')).nodes, { dir: cwd, heads: new Map() }, trunkAt);
+  const text = String(input.tool_input?.command || '');
+  return walk(parse(text).nodes, { dir: cwd, heads: new Map(), staging: [], text }, trunkAt);
 }
 
 // Node resolves links in import.meta.url but not in argv.

@@ -1,5 +1,5 @@
 {
-  "description": "Tack guardrails: deny git commands Tack never runs (broad staging, amend, skipped git hooks, force-push, pushes to main, master or the trunk, and throwing away uncommitted or stashed work).",
+  "description": "Tack guardrails: deny git commands Tack never runs (broad staging, amend, skipped git hooks, force-push, pushes to main, master or the trunk, throwing away uncommitted or stashed work, and phase commits of files that changed since the last full verify).",
   "hooks": {
     "PreToolUse": [
       {
