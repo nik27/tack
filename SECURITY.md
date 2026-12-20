@@ -14,11 +14,11 @@ Include the Tack version, your Claude Code version (`claude --version`), and the
 
 In scope:
 
-- The guard hook allowing a command it's documented to block, written in a form the hook claims to parse: chained commands, `sh -c` or `eval`.
+- The guard hook allowing a command it's documented to block, written in a form the hook claims to parse: chained commands, `$(…)`, `sh -c` or `eval`.
 - Skill or agent instructions that lead Claude to expose secrets, push to a protected branch, or run a destructive git command without asking you.
 - A release step that publishes content you didn't approve.
 
 Out of scope:
 
-- Getting past the guard hook through a script file or a shell alias. The README documents this: the hook is a guardrail, not a sandbox.
+- Getting past the guard hook through a script file, an alias or a variable. The README documents this: the hook is a guardrail, not a sandbox.
 - Vulnerabilities in Claude Code itself. Report those to Anthropic.

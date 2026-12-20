@@ -1,48 +1,152 @@
 #!/usr/bin/env node
 // tack-guard — PreToolUse hook that turns Tack's "never" rules into denials.
-// Active only inside a Tack project (.tack/ROADMAP.md): no broad `git add`,
-// no amend, no force-push, no pushes to main/master or the ROADMAP's
-// `Trunk:` branch, no hard reset / clean /
-// restore-all. A guardrail, not a sandbox.
+// Active only inside a Tack project (.tack/ROADMAP.md): no broad staging, no
+// amend, no skipped git hooks, no force-push, no pushes to main/master or the
+// ROADMAP's `Trunk:` branch, nothing that throws away uncommitted or stashed
+// work. A guardrail, not a sandbox.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-// Splits a shell command line into simple commands (argv arrays). Quote-aware;
-// recurses into `sh -c '…'` / `bash -c` / `eval`. Not a full shell parser.
-export function commands(line) {
-  const out = [];
-  let argv = [];
+const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{']);
+// Commands that run the command after them, with the short options that take a value.
+const WRAPPERS = { sudo: 'ughpCT', command: '', builtin: '', env: 'uC', nohup: '', time: 'of', exec: 'a', timeout: 'sk', nice: 'n', xargs: 'IndLPsEa' };
+const isShell = (word) => /(^|\/)(ba|z|da|k)?sh$/.test(word || '');
+// Stands for the output of a command substitution.
+const OUTPUT = '$()';
+
+// Parses shell text into nodes: { argv, subs }. `subs` holds the node lists the
+// command runs on the side: `$(…)`, backticks, `(…)`, `sh -c '…'`, `eval`, and a
+// heredoc fed to a shell. Other heredoc text, comments and redirections are
+// dropped. Reads until `stop` (a closing `)` or backtick). Not a full shell parser.
+function parse(text, start = 0, stop = null) {
+  const nodes = [];
+  let node = { argv: [], subs: [] };
   let word = '';
   let inWord = false;
-  let quote = null;
+  let skipWord = false; // the next word is a redirection's target
+  let heredocs = [];
+  let i = start;
+
   const endWord = () => {
-    if (inWord) argv.push(word);
+    if (inWord && skipWord) skipWord = false;
+    else if (inWord) node.argv.push(word);
     word = '';
     inWord = false;
   };
   const endCmd = () => {
     endWord();
-    if (argv.length) out.push(argv);
-    argv = [];
+    skipWord = false;
+    if (node.argv.length || node.subs.length) nodes.push(node);
+    node = { argv: [], subs: [] };
   };
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quote) {
-      if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"' && i + 1 < line.length) word += line[++i];
-      else word += c;
-      continue;
+  // Runs the nested parser from `from`; leaves `i` on its closing character.
+  const nested = (from, close) => {
+    const inner = parse(text, from, close);
+    node.subs.push(inner.nodes);
+    i = inner.end;
+  };
+  const doubleQuoted = () => {
+    for (i++; i < text.length && text[i] !== '"'; i++) {
+      if (text[i] === '\\' && i + 1 < text.length) {
+        i++;
+        if (text[i] !== '\n') word += text[i];
+      } else if (text[i] === '$' && text[i + 1] === '(') {
+        nested(i + 2, ')');
+        word += OUTPUT;
+      } else if (text[i] === '`') {
+        nested(i + 1, '`');
+        word += OUTPUT;
+      } else word += text[i];
     }
-    if (c === "'" || c === '"') {
-      quote = c;
+  };
+  const heredocStart = () => {
+    i += 2;
+    const tabs = text[i] === '-';
+    if (tabs) i++;
+    while (text[i] === ' ' || text[i] === '\t') i++;
+    const m = /^(?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"`\\])+/.exec(text.slice(i));
+    if (!m) return;
+    heredocs.push({ node, tabs, end: m[0].replace(/['"\\]/g, ''), expands: !/['"\\]/.test(m[0]) });
+    i += m[0].length - 1;
+  };
+  // `i` is on the newline that ends the line the heredocs started on.
+  const heredocBodies = () => {
+    for (const doc of heredocs) {
+      const body = [];
+      while (i < text.length) {
+        const eol = text.indexOf('\n', i + 1);
+        const line = text.slice(i + 1, eol === -1 ? text.length : eol);
+        i = eol === -1 ? text.length : eol;
+        if ((doc.tabs ? line.replace(/^\t+/, '') : line) === doc.end) break;
+        body.push(line);
+      }
+      const argv = unwrap(doc.node.argv);
+      if (isShell(argv[0]) && shellScript(argv).stdin) doc.node.subs.push(parse(body.join('\n')).nodes);
+      else if (doc.expands) doc.node.subs.push(...parse(`: "${body.join('\n').replace(/"/g, '')}\n"`).nodes.flatMap((n) => n.subs));
+    }
+    heredocs = [];
+  };
+
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (c === stop) break;
+    if (c === "'") {
+      const ansi = word.endsWith('$');
+      if (ansi) word = word.slice(0, -1);
+      for (i++; i < text.length && text[i] !== "'"; i++) {
+        if (ansi && text[i] === '\\') i++;
+        word += text[i] ?? '';
+      }
       inWord = true;
-    } else if (c === '\\' && i + 1 < line.length) {
-      word += line[++i];
+    } else if (c === '"') {
       inWord = true;
-    } else if (c === ';' || c === '&' || c === '|' || c === '\n' || c === '(' || c === ')' || c === '`') {
+      doubleQuoted();
+    } else if (c === '\\') {
+      i++;
+      if (i < text.length && text[i] !== '\n') {
+        word += text[i];
+        inWord = true;
+      }
+    } else if (c === '#' && !inWord) {
+      while (i + 1 < text.length && text[i + 1] !== '\n') i++;
+    } else if (c === '\n') {
       endCmd();
-    } else if (c === ' ' || c === '\t') {
+      if (heredocs.length) {
+        heredocBodies();
+        i--; // the closing line's own newline is read next
+        if (i + 1 >= text.length) break;
+      }
+    } else if (c === ';' || c === '|' || c === ')' || (c === '&' && text[i + 1] !== '>')) {
+      endCmd();
+    } else if (c === '(') {
+      const output = word.endsWith('$');
+      if (!output) endWord();
+      nested(i + 1, ')');
+      if (output) word = word.slice(0, -1) + OUTPUT;
+      else endCmd();
+    } else if (c === '`') {
+      nested(i + 1, '`');
+      word += OUTPUT;
+      inWord = true;
+    } else if (c === '<' || c === '>' || c === '&') {
+      if (/^\d+$/.test(word)) {
+        word = '';
+        inWord = false;
+      }
+      endWord();
+      if (c === '<' && text.startsWith('<<', i) && text[i + 2] !== '<') heredocStart();
+      else if (c !== '&' && text[i + 1] === '(') {
+        nested(i + 2, ')');
+        word = OUTPUT;
+        inWord = true;
+      } else {
+        while (/[<>&|]/.test(text[i + 1] ?? '')) i++;
+        skipWord = true;
+      }
+    } else if (c === ' ' || c === '\t' || c === '\r') {
       endWord();
     } else {
       word += c;
@@ -50,70 +154,242 @@ export function commands(line) {
     }
   }
   endCmd();
-  return out.flatMap((a) => {
-    const argv0 = unwrap(a);
-    const sh = /(^|\/)(ba|z|da)?sh$/.test(argv0[0] || '');
-    if (sh && argv0[1] === '-c' && argv0[2] !== undefined) return [argv0, ...commands(argv0[2])];
-    if (argv0[0] === 'eval') return [argv0, ...commands(argv0.slice(1).join(' '))];
-    return [argv0];
-  });
+  return { nodes: nodes.map(expand), end: i };
 }
 
-// Drops env assignments and transparent prefixes: `FOO=1 sudo env git …` → `git …`.
+// Unwraps prefixes and adds the commands a `sh -c` or `eval` runs.
+function expand({ argv: raw, subs }) {
+  const argv = unwrap(raw);
+  if (isShell(argv[0])) {
+    const { script } = shellScript(argv);
+    if (script !== undefined) return { argv, subs: [...subs, parse(script).nodes] };
+  }
+  if (argv[0] === 'eval') return { argv, subs: [...subs, parse(argv.slice(1).join(' ')).nodes] };
+  return { argv, subs };
+}
+
+// Drops env assignments, keywords and transparent prefixes: `then FOO=1 sudo -u x git …` → `git …`.
 function unwrap(argv) {
   let i = 0;
   while (i < argv.length) {
-    const a = argv[i];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) i++;
-    else if (['sudo', 'command', 'env', 'nohup', 'time', 'exec'].includes(a)) i++;
-    else break;
+    const name = path.basename(argv[i]);
+    if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(argv[i]) || KEYWORDS.has(argv[i])) i++;
+    else if (argv[i] === 'function') i += 2;
+    else if (Object.hasOwn(WRAPPERS, name)) {
+      for (i++; argv[i]?.startsWith('-'); i++) {
+        if (/^-[A-Za-z]$/.test(argv[i]) && WRAPPERS[name].includes(argv[i][1])) i++;
+      }
+      if (name === 'timeout') i++;
+    } else break;
   }
   return argv.slice(i);
 }
 
-// For a git argv, returns { sub, args } with global options skipped.
+// What a shell argv runs: `-c` text as `script`, its standard input, or a file (neither).
+function shellScript(argv) {
+  let command = false;
+  for (let i = 1; i < argv.length; i++) {
+    if (/^[-+][A-Za-z]+$/.test(argv[i])) {
+      if (argv[i][0] === '-' && argv[i].includes('c')) command = true;
+      if (/[oO]/.test(argv[i])) i++;
+    } else if (['--rcfile', '--init-file'].includes(argv[i])) i++;
+    else if (!argv[i].startsWith('--')) return command ? { script: argv[i] } : {};
+  }
+  return { stdin: !command };
+}
+
+const flatten = (nodes) => nodes.flatMap(({ argv, subs }) => [...(argv.length ? [argv] : []), ...subs.flatMap(flatten)]);
+
+// The simple commands (argv arrays) a shell command line runs.
+export function commands(line) {
+  return flatten(parse(line).nodes);
+}
+
+// For a git argv: the subcommand, its args, the `-C` directories and the `-c` settings.
 function gitParts(argv) {
+  const dirs = [];
+  const settings = [];
   let i = 1;
   while (i < argv.length && argv[i].startsWith('-')) {
+    if (argv[i] === '-C') dirs.push(argv[i + 1] ?? '');
+    if (argv[i] === '-c') settings.push(argv[i + 1] ?? '');
     if (['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env'].includes(argv[i])) i += 2;
     else i++;
   }
-  return { sub: argv[i], args: argv.slice(i + 1) };
+  return { sub: argv[i], args: argv.slice(i + 1), dirs, settings };
 }
+
+// Options that take a value, by subcommand: short ones as letters, then long names.
+// `attached` letters take one only in the same word (`-Skey`).
+const VALUES = {
+  commit: { short: 'mFCct', attached: 'Su', long: ['--message', '--file', '--author', '--date', '--reuse-message', '--reedit-message', '--template', '--fixup', '--squash', '--cleanup', '--trailer', '--pathspec-from-file'] },
+  push: { short: 'o', long: ['--push-option', '--repo', '--receive-pack', '--exec'] },
+  merge: { short: 'mFsX', attached: 'S', long: ['--message', '--file', '--strategy', '--strategy-option', '--into-name', '--cleanup'] },
+  checkout: { short: 'bB', long: ['--orphan', '--conflict', '--pathspec-from-file'] },
+  switch: { short: 'cC', long: ['--create', '--force-create', '--orphan', '--conflict'] },
+  restore: { short: 's', long: ['--source', '--conflict', '--pathspec-from-file'] },
+  clean: { short: 'e', long: ['--exclude'] },
+};
+
+// Splits args into options and operands. `has('f', '--force')` knows clusters
+// (`-df`) and the unique prefixes git accepts (`--forc`).
+function options(sub, args) {
+  const { short = '', attached = '', long = [] } = VALUES[sub] ?? {};
+  const letters = new Map();
+  const names = new Map();
+  const operands = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') {
+      operands.push(...args.slice(i + 1));
+      break;
+    }
+    if (a.startsWith('--')) {
+      const name = a.split('=')[0];
+      const takes = !a.includes('=') && long.includes(name);
+      names.set(name, takes ? args[++i] : a.slice(name.length + 1));
+    } else if (/^-./.test(a)) {
+      for (let j = 1; j < a.length; j++) {
+        const takes = short.includes(a[j]);
+        const rest = a.slice(j + 1);
+        letters.set(a[j], takes ? rest || args[++i] : rest);
+        if (takes || attached.includes(a[j])) break;
+      }
+    } else operands.push(a);
+  }
+  const named = (n) => [...names.keys()].find((name) => name === n || (name.length >= 5 && n.startsWith(name)));
+  return {
+    operands,
+    has: (...flags) => flags.some((f) => (f.startsWith('--') ? named(f) !== undefined : letters.has(f))),
+    value: (...flags) => flags.map((f) => (f.startsWith('--') ? names.get(named(f)) : letters.get(f))).find((v) => v !== undefined),
+  };
+}
+
+// A pathspec for the whole tree: `.`, `./`, `..`, `*`, `:/`, `:/*`, `:(top)`.
+const wholeTree = (p) => /^\.{1,2}(\/+\.{1,2})*\/*\*?$|^\*{1,2}$|^:$|^:(\/|\(top\))(\.|\*{1,2})?$/.test(p);
 
 const ALWAYS_PROTECTED = ['main', 'master'];
+const branchName = (ref) => ref.replace(/^(refs\/)?heads\//, '');
 
-function checkGit(argv, trunk) {
-  const protectedBranches = trunk ? [...ALWAYS_PROTECTED, trunk] : ALWAYS_PROTECTED;
-  const isProtected = (ref) => protectedBranches.includes(ref.replace(/^refs\/heads\//, ''));
-  const { sub, args } = gitParts(argv);
-  const flags = args.filter((a) => a.startsWith('-'));
-  const has = (...names) => flags.some((f) => names.includes(f) || names.some((n) => n.startsWith('--') && f.startsWith(n + '=')));
-  const shortHas = (ch) => flags.some((f) => /^-[A-Za-z]+$/.test(f) && f.includes(ch));
-  const operands = args.filter((a) => !a.startsWith('-'));
+// Whether a command substitution prints the current branch.
+const printsBranch = (subs) =>
+  subs.flatMap(flatten).some((argv) => {
+    if (path.basename(argv[0]) !== 'git') return false;
+    const { sub, args } = gitParts(argv);
+    return (sub === 'branch' && args.includes('--show-current')) || (sub === 'rev-parse' && args.includes('--abbrev-ref')) || sub === 'symbolic-ref';
+  });
 
-  if (sub === 'add') {
-    if (has('-A', '--all', '-u', '--update') || shortHas('A') || shortHas('u')) return 'Tack stages by explicit path — `git add -A`/`-u` would sweep in unrelated files. List the paths.';
-    if (operands.some((p) => ['.', ':/', '*', ':'].includes(p) || p === './')) return 'Tack stages by explicit path — `git add .` would sweep in unrelated files. List the paths.';
+// The branches a push writes to, or a reason it can't be allowed at all.
+function pushTargets(opts, { current, destination, subs, isProtected }) {
+  const refs = opts.operands.slice(1);
+  if (refs.length === 0) return opts.has('--tags') || opts.has('d', '--delete') ? [] : destination();
+  return refs.flatMap((ref) => {
+    const target = ref.slice(ref.lastIndexOf(':') + 1);
+    if (target === '' || target.includes('*')) {
+      const matches = new RegExp(`^${target.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+      return ref === ':' ? ALWAYS_PROTECTED : isProtected.names.filter((b) => matches.test(`refs/heads/${b}`));
+    }
+    if (target === 'HEAD' || target === '@' || (target === OUTPUT && printsBranch(subs))) return current();
+    return [branchName(target)];
+  });
+}
+
+function checkGit({ sub, args, settings }, trunk, context) {
+  const names = trunk ? [...ALWAYS_PROTECTED, trunk] : ALWAYS_PROTECTED;
+  const isProtected = Object.assign((branch) => names.includes(branch), { names });
+  const opts = options(sub, args);
+  const { operands, has } = opts;
+
+  if ((sub === 'add' || sub === 'stage') && !has('n', '--dry-run')) {
+    if (has('A', '--all', 'u', '--update')) return 'Tack stages by explicit path — `git add -A`/`-u` would sweep in unrelated files. List the paths.';
+    if (operands.some(wholeTree)) return 'Tack stages by explicit path — `git add .` would sweep in unrelated files. List the paths.';
   }
-  if (sub === 'commit' && has('--amend')) return 'Tack never amends commits — make a new commit.';
+  if (sub === 'commit') {
+    if (has('--amend')) return 'Tack never amends commits — make a new commit.';
+    if (has('a', '--all') || operands.some(wholeTree)) return 'Tack stages by explicit path — `git commit -a` would sweep in unrelated files. `git add` the paths, then commit.';
+  }
+  if (has('--no-verify') || (sub === 'commit' && has('n')) || (['commit', 'push', 'merge'].includes(sub) && settings.some((s) => /^core\.hookspath=/i.test(s)))) {
+    return 'Tack never skips git hooks — fix what the hook reports, or ask the user.';
+  }
   if (sub === 'push') {
-    if (has('-f', '--force', '--force-with-lease', '--force-if-includes') || shortHas('f') || operands.some((r) => r.startsWith('+'))) return 'Tack never force-pushes.';
-    const target = operands.slice(1).map((r) => r.split(':').pop()).find(isProtected);
-    if (target) return `Tack never pushes to ${target.replace(/^refs\/heads\//, '')} directly — changes reach it through PRs (/tack:ship).`;
+    if (has('f', '--force', '--force-with-lease', '--force-if-includes') || operands.some((r) => r.startsWith('+'))) return 'Tack never force-pushes.';
+    if (has('--all', '--branches', '--mirror')) return 'Tack pushes one branch at a time — `--all` and `--mirror` reach the trunk too. Name the branch.';
+    const target = pushTargets(opts, { ...context, isProtected }).find(isProtected);
+    if (target) return `Tack never pushes to ${target} directly — changes reach it through PRs (/tack:ship).`;
   }
   if (sub === 'reset' && has('--hard')) return 'Tack never hard-resets — revert, or ask the user.';
-  if (sub === 'clean' && (has('--force') || shortHas('f'))) return '`git clean -f` deletes untracked work — ask the user.';
-  if ((sub === 'checkout' || sub === 'restore') && args.includes('.') && !has('--staged')) return 'Discarding all working-tree changes needs the user — restore specific paths.';
+  if (sub === 'clean' && has('f', '--force') && !has('n', '--dry-run')) return '`git clean -f` deletes untracked work — ask the user.';
+  if (sub === 'stash' && ['drop', 'clear'].includes(operands[0])) return `\`git stash ${operands[0]}\` deletes stashed work — ask the user.`;
+  if ((sub === 'checkout' && has('f', '--force')) || (sub === 'switch' && has('f', '--force', '--discard-changes'))) return 'A forced switch throws away uncommitted changes — commit or stash them, or ask the user.';
+  const discards = sub === 'checkout' || (sub === 'restore' && (!has('S', '--staged') || has('W', '--worktree')));
+  if (discards && operands.some(wholeTree)) return 'Discarding all working-tree changes needs the user — restore specific paths.';
   return null;
 }
 
-export function checkBash(command, trunk = null) {
-  for (const argv of commands(command)) {
-    const reason = path.basename(argv[0] || '') === 'git' ? checkGit(argv, trunk) : null;
+// A git query's output, or null when it fails.
+function git(dir, ...args) {
+  try {
+    return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Where `cd` or `-C` leads, or `from` when that can't be told.
+function enter(from, to) {
+  const dir = path.resolve(from, to.replace(/^~(?=\/|$)/, os.homedir()));
+  return to !== '' && fs.existsSync(dir) ? dir : from;
+}
+
+// The branch a checkout or switch leaves checked out, or undefined if it stays.
+// `previous` is what `-` goes back to.
+function switchedTo(sub, args, dir, previous) {
+  const { operands, value, has } = options(sub, args);
+  const created = sub === 'checkout' ? value('b', 'B', '--orphan') : value('c', 'C', '--create', '--force-create', '--orphan');
+  if (created) return created;
+  if (operands.length !== 1 || args.includes('--')) return undefined;
+  const [name] = operands;
+  if (name === '-') return previous ?? git(dir, 'rev-parse', '--abbrev-ref', '@{-1}') ?? undefined;
+  if (has('t', '--track')) return name.replace(/^(refs\/remotes\/)?[^/]+\//, '');
+  const exists = ['refs/heads/', 'refs/remotes/origin/'].some((at) => git(dir, 'rev-parse', '--verify', '--quiet', at + name));
+  return ALWAYS_PROTECTED.includes(name) || exists ? name : undefined;
+}
+
+// Walks the commands in order. `cd` lasts as long as its shell; a branch switch
+// belongs to the checkout, so `state.branches` (git dir → branch) is shared by all.
+// `trunkAt(dir)` gives the project's trunk, null for none set, undefined outside a project.
+function walk(nodes, state, trunkAt) {
+  for (const { argv, subs } of nodes) {
+    for (const inner of subs) {
+      const reason = walk(inner, { ...state }, trunkAt);
+      if (reason) return reason;
+    }
+    if (argv[0] === 'cd') state.dir = enter(state.dir, argv.slice(1).find((a) => !/^-./.test(a)) ?? os.homedir());
+    if (path.basename(argv[0] || '') !== 'git') continue;
+    const parts = gitParts(argv);
+    const dir = parts.dirs.reduce(enter, state.dir);
+    const trunk = trunkAt(dir);
+    const checkout = () => git(dir, 'rev-parse', '--absolute-git-dir') ?? dir;
+    const onDisk = () => git(dir, 'symbolic-ref', '--short', 'HEAD') ?? undefined;
+    const current = () => [state.branches.get(checkout()) ?? onDisk()].filter(Boolean);
+    const destination = () => {
+      const switched = state.branches.get(checkout());
+      return switched ? [switched] : [onDisk(), git(dir, 'rev-parse', '--abbrev-ref', '@{push}')?.replace(/^[^/]+\//, '')].filter(Boolean);
+    };
+    const reason = trunk === undefined ? null : checkGit(parts, trunk, { current, destination, subs });
     if (reason) return reason;
+    if (parts.sub === 'checkout' || parts.sub === 'switch') {
+      const at = checkout();
+      const before = state.branches.get(at) ?? onDisk();
+      const after = switchedTo(parts.sub, parts.args, dir, state.branches.get(`${at} previous`));
+      if (after && after !== before) state.branches.set(at, after).set(`${at} previous`, before);
+    }
   }
   return null;
+}
+
+export function checkBash(command, trunk = null, cwd = process.cwd()) {
+  return walk(parse(command).nodes, { dir: cwd, branches: new Map() }, () => trunk);
 }
 
 // The ROADMAP header's `Trunk: <branch>` line, or null (the trunk is main).
@@ -122,23 +398,30 @@ export function readTrunk(roadmap) {
   return m ? m[1] : null;
 }
 
-function tackRoot(start) {
+// The trunk of the Tack project `start` is in, or undefined outside one.
+function projectTrunk(start) {
   for (let d = path.resolve(start); ; d = path.dirname(d)) {
-    if (fs.existsSync(path.join(d, '.tack', 'ROADMAP.md'))) return d;
-    if (path.dirname(d) === d) return null;
+    const roadmap = path.join(d, '.tack', 'ROADMAP.md');
+    if (fs.existsSync(roadmap)) return readTrunk(fs.readFileSync(roadmap, 'utf8'));
+    if (path.dirname(d) === d) return undefined;
   }
 }
 
 // The whole decision for one PreToolUse event → a denial reason or null.
 export function check(input) {
-  const root = tackRoot(input.cwd || process.cwd());
-  if (!root) return null;
   if (input.tool_name !== 'Bash') return null;
-  const trunk = readTrunk(fs.readFileSync(path.join(root, '.tack', 'ROADMAP.md'), 'utf8'));
-  return checkBash(String(input.tool_input?.command || ''), trunk);
+  const cwd = input.cwd || process.cwd();
+  // A command that leaves the project for a directory outside any stays guarded.
+  const home = projectTrunk(cwd);
+  const trunkAt = (dir) => {
+    const trunk = projectTrunk(dir);
+    return trunk === undefined ? home : trunk;
+  };
+  return walk(parse(String(input.tool_input?.command || '')).nodes, { dir: cwd, branches: new Map() }, trunkAt);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Node resolves links in import.meta.url but not in argv.
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   let raw = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (c) => (raw += c));

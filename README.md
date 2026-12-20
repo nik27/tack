@@ -168,9 +168,16 @@ For most projects, deploying from tags and letting CI fast-forward `main` keeps 
 
 ## Guardrails
 
-The plugin installs a `PreToolUse` hook that blocks the git commands Tack never runs: `git add -A`, `-u` or `.`, `git commit --amend`, force pushes, pushes to `main`, `master` or your trunk, `git reset --hard`, `git clean -f`, and discarding all changes. It acts only in repos that have `.tack/ROADMAP.md`. Promoting `develop` to `main` stays a human or CI step for the same reason.
+The plugin installs a `PreToolUse` hook that blocks the git commands Tack never runs:
 
-The hook reads chained commands, `sh -c` and `eval`. A script file or a shell alias gets past it, so treat it as a seatbelt, and keep your own review.
+- **Broad staging:** `git add -A`, `-u` or `.`, and `git commit -a`.
+- **Rewriting or skipping:** `git commit --amend`, force pushes, and `--no-verify`.
+- **Pushes to `main`, `master` or your trunk**, also when the push names no branch and you have one of them checked out, and `git push --all` or `--mirror`.
+- **Losing work:** `git reset --hard`, `git clean -f`, `git stash drop` or `clear`, a forced checkout or switch, and discarding all changes.
+
+It acts only in repos that have `.tack/ROADMAP.md`. Promoting `develop` to `main` stays a human or CI step for the same reason. If you do want one of these, run it yourself in a terminal.
+
+The hook reads chained commands, `$(…)`, `sh -c` and `eval`, and follows `cd` and branch switches. A script file, an alias or a value held in a variable gets past it, and it doesn't cover `gh`, so treat it as a seatbelt, protect your branches on GitHub, and keep your own review.
 
 ## Requirements
 

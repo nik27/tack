@@ -2,6 +2,12 @@
 
 All notable changes to Tack. Versions follow [semantic versioning](https://semver.org); while Tack is 0.x, minor versions may change behavior.
 
+## Unreleased
+
+- The guard hook also blocks `git commit -a`, `--no-verify`, `git stash drop` and `clear`, forced checkouts and switches, `git push --all` and `--mirror`, and a push that names no branch while `main` or the trunk is checked out.
+- It reads commands inside quoted `$(…)`, `bash -lc`, `if` and loop bodies, and shell heredocs, and follows `cd` and `git -C` into a Tack project. Text that only mentions a command, such as a commit message in a heredoc, no longer trips it. Neither do dry runs (`git add -An`, `git clean -fdn`).
+- It runs when the plugin directory is reached through a symlink. Before, it silently allowed everything.
+
 ## 0.1.0 — 2026-12-07
 
 First public release.
