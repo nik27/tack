@@ -5,7 +5,7 @@ Write to `.tack/phases/NNN-slug/PLAN.md`: goal, acceptance criteria, out of scop
 ```markdown
 ---
 status: draft    # draft → build → review; the ROADMAP checkbox marks done
-risky: false     # true → Gate 1 (plan approval) before Build
+risky: false     # true → Gate 1 (plan approval) before Build, and tests first
 ---
 
 **Goal:** <1–2 sentences: what exists after this phase, and why.>

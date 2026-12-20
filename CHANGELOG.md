@@ -2,6 +2,14 @@
 
 All notable changes to Tack. Versions follow [semantic versioning](https://semver.org); while Tack is 0.x, minor versions may change behavior.
 
+## Unreleased
+
+- `/tack:ship` reviews the whole milestone before the release, for what breaks between phases. Bugs it finds stop the release until you fix them or say to ship anyway. Other findings are shown at the merge, never in the release notes, and you pick which go to the backlog.
+- A ROADMAP `Risky:` line lists git globs for the code where a mistake is costly. A phase that changes a matching path is risky, even when its ROADMAP item isn't marked; one that only finds out while building stops at that point.
+- A risky phase writes failing tests for its acceptance criteria before any code, and Gate 2 shows any of those tests that changed afterwards.
+- The reviewer follows a `REVIEW.md` at the project root when there is one.
+- If the project has a `verify` skill, `/tack:go` and `/tack:quick` run manual checks through it and show what it saw.
+
 ## 0.3.0 — 2026-12-20
 
 The guard hook now refuses to commit a phase whose files changed after its last full verify. If a phase is in progress when you upgrade, its full verify has to run once more. The README lists what the check can't see.
